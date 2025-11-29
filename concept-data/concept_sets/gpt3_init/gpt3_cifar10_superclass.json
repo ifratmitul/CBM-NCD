@@ -1,0 +1,61 @@
+/* supler class concepts for cifar-10 classes  cifar10_concept_superclass.json*/
+{
+    "airplane": [
+        "aircraft",
+        "object",
+        "vehicle"
+    ],
+    "automobile": [
+        "car",
+        "machine",
+        "object",
+        "transportation",
+        "vehicle"
+    ],
+    "bird": [
+        "animal",
+        "bird",
+        "living thing",
+        "vertebrate"
+    ],
+    "cat": [
+        "animal",
+        "mammal",
+        "vertebrate"
+    ],
+    "deer": [
+        "animal",
+        "mammal",
+        "vertebrate"
+    ],
+    "dog": [
+        "animal",
+        "living thing",
+        "mammal",
+        "organism",
+        "vertebrate"
+    ],
+    "frog": [
+        "amphibian",
+        "animal",
+        "vertebrate"
+    ],
+    "horse": [
+        "animal",
+        "mammal",
+        "quadruped",
+        "vertebrate"
+    ],
+    "ship": [
+        "object",
+        "transportation",
+        "vehicle",
+        "vessel",
+        "watercraft"
+    ],
+    "truck": [
+        "object",
+        "transportation",
+        "vehicle"
+    ]
+}

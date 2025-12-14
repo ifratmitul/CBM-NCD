@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Pod
 metadata:
-  name: uno-debug
+  name: cbm-debug
   namespace: longweiwangusd
 spec:
   containers:

@@ -49,11 +49,40 @@ parser.add_argument("--multicrop", default=False, action="store_true", help="act
 parser.add_argument("--num_large_crops", default=2, type=int, help="number of large crops")
 parser.add_argument("--num_small_crops", default=2, type=int, help="number of small crops")
 
+#CB-NCD arguments
+parser.add_argument("--concept_checkpoint", type=str, default=None,
+                    help="Path to trained concept layer checkpoint (for CB-NCD)")
+parser.add_argument("--lambda_sparse", default=0.0, type=float,
+                    help="Weight for concept sparsity loss (encourage few concepts per cluster)")
+parser.add_argument("--lambda_intra", default=0.0, type=float,
+                    help="Weight for intra-cluster concept consistency loss")
+
 
 class Discoverer(pl.LightningModule):
     def __init__(self, **kwargs):
         super().__init__()
         self.save_hyperparameters({k: v for (k, v) in kwargs.items() if not callable(v)})
+
+        #Load concept checkpoint if provided
+        self.use_concepts = self.hparams.concept_checkpoint is not None
+        if self.use_concepts:
+            print(f"\n{'='*60}")
+            print(f"Loading concept checkpoint for CB-NCD...")
+            print(f"{'='*60}\n")
+            
+            concept_ckpt = torch.load(self.hparams.concept_checkpoint, map_location='cpu')
+            self.num_concepts = concept_ckpt['num_concepts']
+            self.concepts = concept_ckpt['concepts']
+            self.concept_weights = concept_ckpt['W_c']
+            
+            print(f"✓ Loaded {self.num_concepts} concepts")
+            print(f"✓ Sample concepts: {self.concepts[:5]}")
+            print(f"✓ Concept weights shape: {self.concept_weights.shape}\n")
+        else:
+            print(f"\n{'='*60}")
+            print(f"Running standard UNO (no concepts)")
+            print(f"{'='*60}\n")
+            self.num_concepts = None
 
         # build model
         self.model = MultiHeadResNet(
@@ -66,11 +95,29 @@ class Discoverer(pl.LightningModule):
             overcluster_factor=self.hparams.overcluster_factor,
             num_heads=self.hparams.num_heads,
             num_hidden_layers=self.hparams.num_hidden_layers,
+            num_concepts=self.num_concepts,  # ⭐ NEW: Pass num_concepts
         )
 
+        # Load pretrained encoder + labeled head
         state_dict = torch.load(self.hparams.pretrained, map_location=self.device)
         state_dict = {k: v for k, v in state_dict.items() if ("unlab" not in k)}
         self.model.load_state_dict(state_dict, strict=False)
+
+        # ⭐ NEW: Load trained concept layer weights
+        if self.use_concepts:
+            print(f"\n{'='*60}")
+            print(f"Loading concept layer weights into model...")
+            print(f"{'='*60}\n")
+            
+            self.model.concept_layer.weight.data = self.concept_weights.to(self.device)
+            
+            # Optionally freeze concept layer (recommended for stability)
+            # Uncomment to freeze:
+            # for param in self.model.concept_layer.parameters():
+            #     param.requires_grad = False
+            
+            print(f"✓ Concept layer weights loaded")
+            print(f"✓ Concept layer trainable: {self.model.concept_layer.weight.requires_grad}\n")
 
         # Sinkorn-Knopp
         self.sk = SinkhornKnopp(
@@ -122,6 +169,63 @@ class Discoverer(pl.LightningModule):
             for other_view in np.delete(range(self.hparams.num_crops), view):
                 loss += self.cross_entropy_loss(logits[other_view], targets[view])
         return loss / (self.hparams.num_large_crops * (self.hparams.num_crops - 1))
+
+    # NEW: Concept sparsity loss
+    def concept_sparsity_loss(self, concept_activations, cluster_assignments):
+        """
+        Encourage sparse concept usage per cluster.
+        
+        Args:
+            concept_activations: [batch, num_concepts] concept values
+            cluster_assignments: [batch, num_clusters] soft cluster assignments
+        
+        Returns:
+            loss: Scalar sparsity loss
+        """
+        # Compute average concept activation per cluster
+        # cluster_concepts: [num_clusters, num_concepts]
+        cluster_concepts = torch.matmul(
+            cluster_assignments.T, concept_activations
+        ) / (cluster_assignments.sum(dim=0, keepdim=True).T + 1e-8)
+        
+        # L1 penalty on cluster-concept matrix to encourage sparsity
+        loss = torch.abs(cluster_concepts).mean()
+        
+        return loss
+
+    # NEW: Intra-cluster concept consistency loss
+    def concept_consistency_loss(self, concept_activations, cluster_assignments):
+        """
+        Minimize concept variance within each cluster.
+        
+        Args:
+            concept_activations: [batch, num_concepts] concept values
+            cluster_assignments: [batch, num_clusters] soft cluster assignments
+        
+        Returns:
+            loss: Scalar consistency loss
+        """
+        # For each cluster, compute variance of concept activations
+        num_clusters = cluster_assignments.shape[1]
+        loss = 0
+        
+        for k in range(num_clusters):
+            # Get samples belonging to cluster k (weighted by assignment)
+            weights = cluster_assignments[:, k:k+1]  # [batch, 1]
+            
+            if weights.sum() < 1e-8:
+                continue
+            
+            # Weighted mean
+            mean_concepts = (weights * concept_activations).sum(dim=0) / (weights.sum() + 1e-8)
+            
+            # Weighted variance
+            diff = concept_activations - mean_concepts.unsqueeze(0)
+            variance = (weights * diff.pow(2)).sum(dim=0) / (weights.sum() + 1e-8)
+            
+            loss += variance.mean()
+        
+        return loss / num_clusters
 
     def forward(self, x):
         return self.model(x)
@@ -189,6 +293,38 @@ class Discoverer(pl.LightningModule):
         loss_overcluster = loss_overcluster.mean()
         loss = (loss_cluster + loss_overcluster) / 2
 
+        # ⭐ NEW: Add concept-based regularization losses (if using concepts)
+        if self.use_concepts and (self.hparams.lambda_sparse > 0 or self.hparams.lambda_intra > 0):
+            # Get concept activations for first view, unlabeled samples
+            with torch.no_grad():
+                # Extract features
+                feats = self.model.encoder(views[0][~mask_lab])
+                # Get concept activations
+                concepts = self.model.concept_layer(F.normalize(feats))
+            
+            # Get cluster assignments for unlabeled samples (averaged over heads)
+            cluster_probs = F.softmax(
+                outputs["logits_unlab"][0, :, ~mask_lab, :] / self.hparams.temperature,
+                dim=-1
+            ).mean(dim=0)  # Average over heads: [num_unlab, num_clusters]
+            
+            # Compute regularization losses
+            if self.hparams.lambda_sparse > 0:
+                loss_sparse = self.concept_sparsity_loss(concepts, cluster_probs)
+                loss = loss + self.hparams.lambda_sparse * loss_sparse
+            else:
+                loss_sparse = torch.tensor(0.0).to(self.device)
+            
+            if self.hparams.lambda_intra > 0:
+                loss_intra = self.concept_consistency_loss(concepts, cluster_probs)
+                loss = loss + self.hparams.lambda_intra * loss_intra
+            else:
+                loss_intra = torch.tensor(0.0).to(self.device)
+            
+            # Log concept losses
+            self.log("loss_sparse", loss_sparse.detach(), on_step=False, on_epoch=True, sync_dist=True)
+            self.log("loss_intra", loss_intra.detach(), on_step=False, on_epoch=True, sync_dist=True)
+
         # log
         results = {
             "loss": loss.detach(),
@@ -255,7 +391,10 @@ class Discoverer(pl.LightningModule):
 def main(args):
     dm = get_datamodule(args, "discover")
 
-    run_name = "-".join(["discover", args.arch, args.dataset, args.comment])
+    # ⭐ NEW: Add "CB-NCD" to run name if using concepts
+    mode = "CB-NCD" if args.concept_checkpoint else "UNO"
+    run_name = "-".join([mode, "discover", args.arch, args.dataset, args.comment])
+    
     wandb_logger = pl.loggers.WandbLogger(
         save_dir=args.log_dir,
         name=run_name,

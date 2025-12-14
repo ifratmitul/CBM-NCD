@@ -1,7 +1,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: uno-cifar100-80-20
+  name: cbm-ncd
   namespace: longweiwangusd
 spec:
   template:

@@ -88,6 +88,7 @@ class MultiHeadResNet(nn.Module):
         overcluster_factor=3,
         num_heads=5,
         num_hidden_layers=1,
+        num_concepts=None,  #None means no concept bottleneck (Stage 1)
     ):
         super().__init__()
 
@@ -95,16 +96,27 @@ class MultiHeadResNet(nn.Module):
         self.encoder = models.__dict__[arch]()
         self.feat_dim = self.encoder.fc.weight.shape[1]
         self.encoder.fc = nn.Identity()
+
         # modify the encoder for lower resolution
         if low_res:
             self.encoder.conv1 = nn.Conv2d(3, 64, kernel_size=3, stride=1, padding=1, bias=False)
             self.encoder.maxpool = nn.Identity()
             self._reinit_all_layers()
 
-        self.head_lab = Prototypes(self.feat_dim, num_labeled)
+        # Concept bottleneck layer
+        self.use_concepts = num_concepts is not None
+        if self.use_concepts:
+            self.concept_layer = nn.Linear(self.feat_dim, num_concepts, bias=False)
+            head_input_dim = num_concepts  # Heads take concepts as input
+        else:
+            head_input_dim = self.feat_dim  # Heads take features as input (Stage 1)
+
+        # ⭐ FIXED: Heads now use correct input dimension
+        self.head_lab = Prototypes(head_input_dim, num_labeled)
+        
         if num_heads is not None:
             self.head_unlab = MultiHead(
-                input_dim=self.feat_dim,
+                input_dim=head_input_dim,  # ⭐ FIXED: Now uses concepts or features
                 hidden_dim=hidden_dim,
                 output_dim=proj_dim,
                 num_prototypes=num_unlabeled,
@@ -112,7 +124,7 @@ class MultiHeadResNet(nn.Module):
                 num_hidden_layers=num_hidden_layers,
             )
             self.head_unlab_over = MultiHead(
-                input_dim=self.feat_dim,
+                input_dim=head_input_dim,  # ⭐ FIXED: Now uses concepts or features
                 hidden_dim=hidden_dim,
                 output_dim=proj_dim,
                 num_prototypes=num_unlabeled * overcluster_factor,
@@ -137,10 +149,21 @@ class MultiHeadResNet(nn.Module):
             self.head_unlab_over.normalize_prototypes()
 
     def forward_heads(self, feats):
-        out = {"logits_lab": self.head_lab(F.normalize(feats))}
+        # ⭐ NEW: Apply concept bottleneck if enabled
+        if self.use_concepts:
+            # Project features to concept space
+            concepts = self.concept_layer(F.normalize(feats))
+            head_input = concepts
+        else:
+            # Use features directly (Stage 1 pretraining)
+            head_input = feats
+        
+        # ⭐ FIXED: Now using concepts (or features in Stage 1)
+        out = {"logits_lab": self.head_lab(F.normalize(head_input))}
+        
         if hasattr(self, "head_unlab"):
-            logits_unlab, proj_feats_unlab = self.head_unlab(feats)
-            logits_unlab_over, proj_feats_unlab_over = self.head_unlab_over(feats)
+            logits_unlab, proj_feats_unlab = self.head_unlab(head_input)
+            logits_unlab_over, proj_feats_unlab_over = self.head_unlab_over(head_input)
             out.update(
                 {
                     "logits_unlab": logits_unlab,

@@ -3,7 +3,7 @@ import torch
 import torch.nn.functional as F
 import torchvision
 import pytorch_lightning as pl
-from pl_bolts.optimizers.lr_scheduler import LinearWarmupCosineAnnealingLR
+from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
 from pytorch_lightning.metrics import Accuracy
 import os
 

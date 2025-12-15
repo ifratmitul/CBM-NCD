@@ -3,13 +3,14 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import pytorch_lightning as pl
-from pl_bolts.optimizers.lr_scheduler import LinearWarmupCosineAnnealingLR
+from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
 from pytorch_lightning.metrics import Accuracy
 
 from utils.data import get_datamodule
 from utils.nets import MultiHeadResNet
 from utils.eval import ClusterMetrics
 from utils.sinkhorn_knopp import SinkhornKnopp
+from utils.callbacks import DiscoverCheckpointCallback
 
 import numpy as np
 from argparse import ArgumentParser
@@ -404,7 +405,15 @@ def main(args):
     )
 
     model = Discoverer(**args.__dict__)
-    trainer = pl.Trainer.from_argparse_args(args, logger=wandb_logger)
+
+    # Add checkpoint callback to save discovery model
+    checkpoint_callback = DiscoverCheckpointCallback(checkpoint_dir="checkpoints")
+
+    trainer = pl.Trainer.from_argparse_args(
+        args,
+        logger=wandb_logger,
+        callbacks=[checkpoint_callback]
+    )
     trainer.fit(model, dm)
 
 

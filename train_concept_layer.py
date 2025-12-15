@@ -147,6 +147,9 @@ def extract_features(encoder, dataloader, device):
     
     encoder.eval()
     for images, labels in tqdm(dataloader, desc="Extracting features"):
+        # Handle multi-crop transforms (returns list of tensors)
+        if isinstance(images, list):
+            images = images[0]  # Use first (large) crop only
         images = images.to(device)
         features = encoder(images)
         
@@ -163,29 +166,32 @@ def extract_features(encoder, dataloader, device):
 
 
 @torch.no_grad()
-def compute_clip_features(clip_model, dataloader, concepts, device):
+def compute_clip_features(clip_model, dataloader, concepts, device, dataset_name="CIFAR10"):
     """
     Compute CLIP embeddings for images and concepts.
-    
+
     Args:
         clip_model: CLIP model
         dataloader: DataLoader with images
         concepts: List of concept strings
         device: torch device
-    
+        dataset_name: Name of dataset (for normalization parameters)
+
     Returns:
         image_features: [N, clip_dim] CLIP image embeddings
         text_features: [K, clip_dim] CLIP text embeddings
         clip_matrix: [N, K] similarity matrix P
     """
+    from torchvision import transforms
+
     print(f"\n{'='*60}")
     print(f"Computing CLIP embeddings...")
     print(f"{'='*60}\n")
-    
+
     # 1. Compute CLIP text features (concept embeddings)
     print("Computing text embeddings for concepts...")
     text_tokens = clip.tokenize([f"{concept}" for concept in concepts]).to(device)
-    
+
     # Process in batches to avoid OOM
     batch_size = 256
     text_features_list = []
@@ -194,32 +200,69 @@ def compute_clip_features(clip_model, dataloader, concepts, device):
         text_feats = clip_model.encode_text(batch)
         text_feats = F.normalize(text_feats, dim=1)
         text_features_list.append(text_feats.cpu())
-    
+
     text_features = torch.cat(text_features_list, dim=0)
-    
+
     print(f"Text features: {text_features.shape}\n")
-    
+
     # 2. Compute CLIP image features
+    # CLIP expects 224x224 images, so we need to resize from CIFAR's 32x32
     print("Computing image embeddings...")
+    print("Note: Resizing images to 224x224 for CLIP...")
     all_image_features = []
-    
+
+    # Create a resize transform to upsample small images to CLIP's expected size
+    # CLIP's preprocessing expects PIL images, so we'll use a simple resize for tensors
+    clip_resize = transforms.Compose([
+        transforms.Resize((224, 224), interpolation=transforms.InterpolationMode.BICUBIC),
+        transforms.Normalize(
+            mean=(0.48145466, 0.4578275, 0.40821073),
+            std=(0.26862954, 0.26130258, 0.27577711)
+        )
+    ])
+
+    # Denormalize transform (undo UNO's normalization to get back to [0,1] range)
+    # Select normalization values based on dataset
+    if "CIFAR" in dataset_name:
+        # CIFAR normalization: mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010)
+        data_mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(1, 3, 1, 1).to(device)
+        data_std = torch.tensor([0.2023, 0.1994, 0.2010]).view(1, 3, 1, 1).to(device)
+    else:
+        # ImageNet normalization: mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)
+        data_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(device)
+        data_std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).to(device)
+
     for images, _ in tqdm(dataloader, desc="Image embeddings"):
+        # Handle multi-crop transforms (returns list of tensors)
+        if isinstance(images, list):
+            images = images[0]  # Use first (large) crop only
         images = images.to(device)
+
+        # Denormalize from UNO preprocessing (back to [0,1] range)
+        images = images * data_std + data_mean
+        images = images.clamp(0, 1)
+
+        # Resize to 224x224 and apply CLIP normalization
+        images = clip_resize(images)
+
         image_feats = clip_model.encode_image(images)
         image_feats = F.normalize(image_feats, dim=1)
         all_image_features.append(image_feats.cpu())
-    
+
     image_features = torch.cat(all_image_features, dim=0)
-    
+
     print(f"Image features: {image_features.shape}\n")
-    
+
     # 3. Compute CLIP activation matrix P = E_I(x) @ E_T(c)^T
+    # Convert to float32 for CPU matrix multiplication (half precision not supported on CPU)
     print("Computing CLIP activation matrix P...")
+    image_features = image_features.float()
+    text_features = text_features.float()
     clip_matrix = image_features @ text_features.T
-    
+
     print(f"CLIP matrix P: {clip_matrix.shape}")
     print(f"P range: [{clip_matrix.min():.3f}, {clip_matrix.max():.3f}]\n")
-    
+
     return image_features.to(device), text_features.to(device), clip_matrix.to(device)
 
 
@@ -266,16 +309,18 @@ def train_projection_layer(projection, features, clip_matrix, args, device):
         
         # Forward pass
         concept_activations = projection(batch_features)
-        
+
         # Compute cos_cubed similarity loss
-        # Loss = -similarity(CLIP targets, predicted activations)
-        loss = -cos_similarity_cubed_single(batch_clip, concept_activations)
-        
+        # Loss = -mean(similarity(CLIP targets, predicted activations))
+        # cos_similarity_cubed_single returns [K] similarities, one per concept
+        similarities = cos_similarity_cubed_single(batch_clip, concept_activations)
+        loss = -similarities.mean()  # Average over all concepts to get scalar loss
+
         # Backward pass
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
-        
+
         train_losses.append(loss.item())
         
         # Logging
@@ -305,19 +350,20 @@ def train_projection_layer(projection, features, clip_matrix, args, device):
 
 
 @torch.no_grad()
-def filter_concepts(projection, features, clip_matrix, concepts, cutoff):
+def filter_concepts(projection, features, clip_matrix, concepts, cutoff, device):
     """
     Filter concepts by interpretability threshold.
-    
+
     Keeps only concepts with cos_cubed similarity > cutoff.
-    
+
     Args:
         projection: Trained ConceptProjection
         features: [N, feat_dim] encoder features
         clip_matrix: [N, K] CLIP activation matrix
         concepts: List of concept strings
         cutoff: Minimum similarity threshold
-    
+        device: torch device
+
     Returns:
         good_concepts: List of indices of interpretable concepts
         similarities: List of similarity scores
@@ -325,9 +371,13 @@ def filter_concepts(projection, features, clip_matrix, concepts, cutoff):
     print(f"\n{'='*60}")
     print(f"Filtering concepts by interpretability...")
     print(f"{'='*60}\n")
-    
+
     projection.eval()
-    
+
+    # Ensure tensors are on the same device as the projection model
+    features = features.to(device)
+    clip_matrix = clip_matrix.to(device)
+
     # Compute concept activations for all data
     all_activations = projection(features)
     
@@ -337,14 +387,15 @@ def filter_concepts(projection, features, clip_matrix, concepts, cutoff):
     
     for k in tqdm(range(K), desc="Computing similarities"):
         sim = cos_similarity_cubed_single(
-            clip_matrix, 
-            all_activations[:, k:k+1]
+            clip_matrix[:, k:k+1],  # CLIP activation for concept k
+            all_activations[:, k:k+1]  # Predicted activation for concept k
         )
-        similarities.append(sim.item())
+        # sim is a tensor with one element per column, take the first (and only) one
+        similarities.append(sim[0].item())
     
     # Filter by threshold
     good_concepts = [k for k, sim in enumerate(similarities) if sim > cutoff]
-    
+
     print(f"\n✓ Concept interpretability statistics:")
     print(f"  - Total concepts: {K}")
     print(f"  - Cutoff threshold: {cutoff}")
@@ -353,6 +404,15 @@ def filter_concepts(projection, features, clip_matrix, concepts, cutoff):
     print(f"  - Min similarity: {min(similarities):.3f}")
     print(f"  - Max similarity: {max(similarities):.3f}")
     print(f"  - Avg similarity: {np.mean(similarities):.3f}\n")
+
+    # If no concepts pass, use top 50% as fallback
+    if len(good_concepts) == 0:
+        print("WARNING: No concepts passed the cutoff threshold!")
+        print("Using top 50% of concepts as fallback...\n")
+        sorted_indices = np.argsort(similarities)[::-1]
+        num_keep = max(1, K // 2)  # Keep at least 1, up to 50%
+        good_concepts = sorted_indices[:num_keep].tolist()
+        print(f"  - Fallback concepts: {len(good_concepts)}")
     
     # Show best and worst concepts
     sorted_indices = np.argsort(similarities)[::-1]
@@ -415,11 +475,15 @@ def save_checkpoint(projection, concepts, good_concepts, similarities, save_path
     with open(txt_path, 'w') as f:
         f.write("# Filtered Interpretable Concepts\n")
         f.write(f"# Total: {len(good_concepts)}\n")
-        f.write(f"# Cutoff threshold: {min(checkpoint['similarities']):.3f}\n\n")
-        for i, (concept, sim) in enumerate(zip(checkpoint['concepts'], 
-                                                checkpoint['similarities'])):
-            f.write(f"{i+1}. {concept:50s} (similarity: {sim:.3f})\n")
-    
+        if checkpoint['similarities']:
+            f.write(f"# Min similarity: {min(checkpoint['similarities']):.3f}\n\n")
+            for i, (concept, sim) in enumerate(zip(checkpoint['concepts'],
+                                                    checkpoint['similarities'])):
+                f.write(f"{i+1}. {concept:50s} (similarity: {sim:.3f})\n")
+        else:
+            f.write("# WARNING: No concepts passed the filter!\n")
+            f.write("# Consider lowering --clip_cutoff threshold\n\n")
+
     print(f"✓ Saved concept list to: {txt_path}\n")
 
 
@@ -476,7 +540,7 @@ def main(args):
     
     # ========== 6. Compute CLIP Embeddings ==========
     clip_image_features, clip_text_features, clip_matrix = compute_clip_features(
-        clip_model, train_loader, concepts, device
+        clip_model, train_loader, concepts, device, dataset_name=args.dataset
     )
     
     # ========== 7. Initialize Projection Layer ==========
@@ -489,7 +553,7 @@ def main(args):
     
     # ========== 9. Filter Concepts ==========
     good_concepts, similarities = filter_concepts(
-        projection, backbone_features, clip_matrix, concepts, args.clip_cutoff
+        projection, backbone_features, clip_matrix, concepts, args.clip_cutoff, device
     )
     
     # ========== 10. Save Checkpoint ==========
@@ -556,7 +620,13 @@ if __name__ == "__main__":
                         help="Number of workers for data loading")
     parser.add_argument("--download", default=False, action="store_true",
                         help="Download dataset if not available")
-    
+    parser.add_argument("--multicrop", default=False, action="store_true",
+                        help="Use multicrop augmentation (not used for concept training)")
+    parser.add_argument("--num_large_crops", default=2, type=int,
+                        help="Number of large crops (not used for concept training)")
+    parser.add_argument("--num_small_crops", default=2, type=int,
+                        help="Number of small crops (not used for concept training)")
+
     # Misc
     parser.add_argument("--comment", default=datetime.now().strftime("%b%d_%H-%M-%S"),
                         type=str, help="Comment for checkpoint naming")

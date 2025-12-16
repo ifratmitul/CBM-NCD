@@ -47,9 +47,9 @@ python train_concept_layer.py \
     --num_workers 8
 
 ## STAGE 3: Discovery (CB-NCD)
-bash python main_discover.py \
+python main_discover.py \
     --dataset CIFAR10 \
-    --pretrained "checkpoints/pretrain-resnet18-CIFAR10-cifar10_5_5-epoch=99.ckpt" \
+    --pretrained "checkpoints/pretrain-resnet18-CIFAR10-cifar10_5_5.cp" \
     --concept_checkpoint "checkpoints/concept_layer-resnet18-CIFAR10-cifar10_5_5.pth" \
     --num_labeled_classes 5 \
     --num_unlabeled_classes 5 \

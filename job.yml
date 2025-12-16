@@ -75,7 +75,7 @@ spec:
             # STAGE 1: PRETRAINING
             # ============================================================
 
-            PRETRAIN_CHECKPOINT="checkpoints/pretrain-${ARCH}-${DATASET}-${COMMENT}-epoch=99.ckpt"
+            PRETRAIN_CHECKPOINT="checkpoints/pretrain-${ARCH}-${DATASET}-${COMMENT}.cp"
             ENCODER_CHECKPOINT="checkpoints/encoder-${ARCH}-${DATASET}.pth"
 
             if [ ! -f "$ENCODER_CHECKPOINT" ]; then
@@ -201,7 +201,7 @@ spec:
                 --gpus 1 \
                 --precision 16 \
                 --max_epochs 200 \
-                --batch_size 512 \
+                --batch_size 256 \
                 --arch $ARCH \
                 --base_lr 0.4 \
                 --min_lr 0.001 \

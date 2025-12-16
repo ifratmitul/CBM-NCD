@@ -4,10 +4,10 @@ Setup First
 bashcd /data/CB-NCD
 source /opt/conda/etc/profile.d/conda.sh
 conda activate CB-NCD
-mkdir -p datasets checkpoints logs/wandb data/concept_sets
+mkdir -p datasets checkpoints logs/wandb
 
 ## STAGE 1: Pretraining
-bashpython main_pretrain.py \
+bash python main_pretrain.py \
     --dataset CIFAR10 \
     --num_labeled_classes 5 \
     --num_unlabeled_classes 5 \
@@ -31,25 +31,25 @@ bashpython main_pretrain.py \
     --download
 
 ## STAGE 2: Train Concept Layer
-bashpython train_concept_layer.py \
+python train_concept_layer.py \
     --pretrained_encoder "checkpoints/encoder-resnet18-CIFAR10.pth" \
     --concept_set "concept-data/concept_sets/cifar10_filtered.txt" \
     --dataset CIFAR10 \
     --num_labeled_classes 5 \
     --num_unlabeled_classes 5 \
     --arch resnet18 \
-    --n_iters 1000 \
+    --n_iters 2000 \
     --batch_size 256 \
-    --clip_cutoff 0.25 \
+    --clip_cutoff 0.1 \
     --comment "cifar10_5_5" \
     --data_dir datasets \
     --checkpoint_dir checkpoints \
     --num_workers 8
 
 ## STAGE 3: Discovery (CB-NCD)
-bashpython main_discover.py \
+python main_discover.py \
     --dataset CIFAR10 \
-    --pretrained "checkpoints/pretrain-resnet18-CIFAR10-cifar10_5_5-epoch=99.ckpt" \
+    --pretrained "checkpoints/pretrain-resnet18-CIFAR10-cifar10_5_5.cp" \
     --concept_checkpoint "checkpoints/concept_layer-resnet18-CIFAR10-cifar10_5_5.pth" \
     --num_labeled_classes 5 \
     --num_unlabeled_classes 5 \

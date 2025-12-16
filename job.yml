@@ -36,20 +36,10 @@ spec:
             source /opt/conda/etc/profile.d/conda.sh
 
             # Check if CB-NCD environment exists, if not run setup script
-            if ! conda env list | grep -q "^CB-NCD "; then
-                echo "CB-NCD environment not found. Running env-setup.sh..."
 
-                if [ -f "env-setup.sh" ]; then
-                    bash env-setup.sh
-                    echo "Environment setup completed via env-setup.sh"
-                else
-                    echo "ERROR: env-setup.sh not found at /data/CB-NCD/env-setup.sh"
-                    echo "Please ensure env-setup.sh and env.yml are in /data/CB-NCD/"
-                    exit 1
-                fi
-            else
-                echo "CB-NCD environment already exists, skipping setup"
-            fi
+            echo "Running env-setup.sh..."
+            bash env-setup.sh
+            echo "Environment setup completed via env-setup.sh"
 
             # Activate CB-NCD environment
             conda activate CB-NCD
@@ -85,7 +75,7 @@ spec:
             # STAGE 1: PRETRAINING
             # ============================================================
 
-            PRETRAIN_CHECKPOINT="checkpoints/pretrain-${ARCH}-${DATASET}-${COMMENT}-epoch=99.ckpt"
+            PRETRAIN_CHECKPOINT="checkpoints/pretrain-${ARCH}-${DATASET}-${COMMENT}.cp"
             ENCODER_CHECKPOINT="checkpoints/encoder-${ARCH}-${DATASET}.pth"
 
             if [ ! -f "$ENCODER_CHECKPOINT" ]; then
@@ -163,7 +153,7 @@ spec:
                     --arch $ARCH \
                     --n_iters 1000 \
                     --batch_size 256 \
-                    --clip_cutoff 0.25 \
+                    --clip_cutoff 0.1 \
                     --comment "$COMMENT" \
                     --data_dir datasets \
                     --checkpoint_dir checkpoints \
@@ -211,7 +201,7 @@ spec:
                 --gpus 1 \
                 --precision 16 \
                 --max_epochs 200 \
-                --batch_size 512 \
+                --batch_size 256 \
                 --arch $ARCH \
                 --base_lr 0.4 \
                 --min_lr 0.001 \
@@ -307,11 +297,11 @@ spec:
           requests:
             memory: "32Gi"
             cpu: "8"
-            nvidia.com/rtxa6000: 1
+            nvidia.com/gpu: 1
           limits:
             memory: "64Gi"
             cpu: "16"
-            nvidia.com/rtxa6000: 1
+            nvidia.com/gpu: 1
         env:
         - name: WANDB_API_KEY
           value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"

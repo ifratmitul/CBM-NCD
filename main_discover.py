@@ -99,9 +99,14 @@ class Discoverer(pl.LightningModule):
             num_concepts=self.num_concepts,  # ⭐ NEW: Pass num_concepts
         )
 
-        # Load pretrained encoder + labeled head
+        # Load pretrained encoder (and labeled head only if not using concepts)
         state_dict = torch.load(self.hparams.pretrained, map_location=self.device)
+        # Filter out unlabeled heads (will be trained from scratch)
         state_dict = {k: v for k, v in state_dict.items() if ("unlab" not in k)}
+        # If using concepts, also filter out head_lab since input dimension changes
+        # (pretrained head_lab expects 512-dim features, but with concepts it expects num_concepts-dim)
+        if self.use_concepts:
+            state_dict = {k: v for k, v in state_dict.items() if ("head_lab" not in k)}
         self.model.load_state_dict(state_dict, strict=False)
 
         # ⭐ NEW: Load trained concept layer weights

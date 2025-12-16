@@ -177,13 +177,41 @@ class Discoverer(pl.LightningModule):
         return loss / (self.hparams.num_large_crops * (self.hparams.num_crops - 1))
 
     # NEW: Concept sparsity loss
-    def concept_sparsity_loss(self, concept_activations, cluster_assignments):
+    # def concept_sparsity_loss(self, concept_activations, cluster_assignments):
+    #     """
+    #     Encourage sparse concept usage per cluster.
+        
+    #     Args:
+    #         concept_activations: [batch, num_concepts] concept values
+    #         cluster_assignments: [batch, num_clusters] soft cluster assignments
+        
+    #     Returns:
+    #         loss: Scalar sparsity loss
+    #     """
+    #     # Compute average concept activation per cluster
+    #     # cluster_concepts: [num_clusters, num_concepts]
+    #     cluster_concepts = torch.matmul(
+    #         cluster_assignments.T, concept_activations
+    #     ) / (cluster_assignments.sum(dim=0, keepdim=True).T + 1e-8)
+        
+    #     # L1 penalty on cluster-concept matrix to encourage sparsity
+    #     loss = torch.abs(cluster_concepts).mean()
+        
+    #     return loss
+
+    def concept_sparsity_loss(self, concept_activations, cluster_assignments, alpha=0.5):
         """
         Encourage sparse concept usage per cluster.
+        
+        L_sparse = ||c̄||₁ - α||c̄||₂
+        
+        This promotes few dominant concepts per cluster rather than 
+        uniform activation across all concepts.
         
         Args:
             concept_activations: [batch, num_concepts] concept values
             cluster_assignments: [batch, num_clusters] soft cluster assignments
+            alpha: Balance parameter (default 0.5)
         
         Returns:
             loss: Scalar sparsity loss
@@ -194,8 +222,12 @@ class Discoverer(pl.LightningModule):
             cluster_assignments.T, concept_activations
         ) / (cluster_assignments.sum(dim=0, keepdim=True).T + 1e-8)
         
-        # L1 penalty on cluster-concept matrix to encourage sparsity
-        loss = torch.abs(cluster_concepts).mean()
+        # Sparsity loss: L1 - alpha * L2 (per cluster, then average)
+        l1_norms = torch.norm(cluster_concepts, p=1, dim=1)  # [num_clusters]
+        l2_norms = torch.norm(cluster_concepts, p=2, dim=1)  # [num_clusters]
+        
+        # Higher L1/L2 ratio = more sparse (few large values)
+        loss = (l1_norms - alpha * l2_norms).mean()
         
         return loss
 

@@ -97,7 +97,7 @@ spec:
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --gpus 1 \
                     --precision 16 \
-                    --max_epochs 100 \
+                    --max_epochs 200 \
                     --batch_size 256 \
                     --arch $ARCH \
                     --base_lr 0.1 \
@@ -151,9 +151,9 @@ spec:
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --arch $ARCH \
-                    --n_iters 1000 \
+                    --n_iters 2000 \
                     --batch_size 256 \
-                    --clip_cutoff 0.1 \
+                    --clip_cutoff 0.25 \
                     --comment "$COMMENT" \
                     --data_dir datasets \
                     --checkpoint_dir checkpoints \
@@ -180,10 +180,10 @@ spec:
             echo "  - Dataset: $DATASET"
             echo "  - Labeled classes: $NUM_LABELED"
             echo "  - Unlabeled classes: $NUM_UNLABELED"
-            echo "  - Epochs: 100"
+            echo "  - Epochs: 500"
             echo "  - Batch size: 256"
             echo "  - Number of heads: 5"
-            echo "  - Overcluster factor: 3"
+            echo "  - Overcluster factor: 10"
             echo "  - Lambda sparse: 0.1"
             echo "  - Lambda intra: 0.1"
             echo "  - Pretrained checkpoint: $PRETRAIN_CHECKPOINT"
@@ -200,7 +200,7 @@ spec:
                 --lambda_intra 0.1 \
                 --gpus 1 \
                 --precision 16 \
-                --max_epochs 200 \
+                --max_epochs 500 \
                 --batch_size 256 \
                 --arch $ARCH \
                 --base_lr 0.4 \
@@ -210,7 +210,7 @@ spec:
                 --warmup_epochs 10 \
                 --proj_dim 256 \
                 --hidden_dim 2048 \
-                --overcluster_factor 3 \
+                --overcluster_factor 10 \
                 --num_heads 5 \
                 --num_hidden_layers 1 \
                 --num_iters_sk 3 \

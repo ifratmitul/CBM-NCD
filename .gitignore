@@ -9,6 +9,7 @@ data/ImageNet_val
 data/places365.zip
 saved_models/
 
+.DS_Store
 
 
 # Byte-compiled / optimized / DLL files
@@ -20,6 +21,7 @@ __pycache__/
 *.so
 
 /doc
+/output
 
 # Distribution / packaging
 .Python

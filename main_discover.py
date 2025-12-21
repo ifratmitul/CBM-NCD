@@ -334,11 +334,9 @@ class Discoverer(pl.LightningModule):
         # ⭐ NEW: Add concept-based regularization losses (if using concepts)
         if self.use_concepts and (self.hparams.lambda_sparse > 0 or self.hparams.lambda_intra > 0):
             # Get concept activations for first view, unlabeled samples
-            with torch.no_grad():
-                # Extract features
-                feats = self.model.encoder(views[0][~mask_lab])
-                # Get concept activations
-                concepts = self.model.concept_layer(F.normalize(feats))
+            # NOTE: Gradients must flow through concept layer for it to learn meaningful concepts
+            feats = self.model.encoder(views[0][~mask_lab])
+            concepts = self.model.concept_layer(F.normalize(feats))
             
             # Get cluster assignments for unlabeled samples (averaged over heads)
             cluster_probs = F.softmax(

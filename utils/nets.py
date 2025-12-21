@@ -151,16 +151,17 @@ class MultiHeadResNet(nn.Module):
     def forward_heads(self, feats):
         # ⭐ NEW: Apply concept bottleneck if enabled
         if self.use_concepts:
-            # Project features to concept space
+            # Project features to concept space (normalize feats before projection)
             concepts = self.concept_layer(F.normalize(feats))
+            # Use concepts directly - preserve magnitude information for interpretability
             head_input = concepts
         else:
-            # Use features directly (Stage 1 pretraining)
-            head_input = feats
-        
-        # ⭐ FIXED: Now using concepts (or features in Stage 1)
-        out = {"logits_lab": self.head_lab(F.normalize(head_input))}
-        
+            # Use features directly (Stage 1 pretraining) - normalize for consistency
+            head_input = F.normalize(feats)
+
+        # All heads receive the same input (consistent normalization)
+        out = {"logits_lab": self.head_lab(head_input)}
+
         if hasattr(self, "head_unlab"):
             logits_unlab, proj_feats_unlab = self.head_unlab(head_input)
             logits_unlab_over, proj_feats_unlab_over = self.head_unlab_over(head_input)

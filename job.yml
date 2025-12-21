@@ -98,7 +98,7 @@ spec:
                     --gpus 1 \
                     --precision 16 \
                     --max_epochs 200 \
-                    --batch_size 256 \
+                    --batch_size 512 \
                     --arch $ARCH \
                     --base_lr 0.1 \
                     --min_lr 0.001 \
@@ -152,7 +152,7 @@ spec:
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --arch $ARCH \
                     --n_iters 2000 \
-                    --batch_size 256 \
+                    --batch_size 512 \
                     --clip_cutoff 0.25 \
                     --comment "$COMMENT" \
                     --data_dir datasets \
@@ -180,12 +180,12 @@ spec:
             echo "  - Dataset: $DATASET"
             echo "  - Labeled classes: $NUM_LABELED"
             echo "  - Unlabeled classes: $NUM_UNLABELED"
-            echo "  - Epochs: 500"
-            echo "  - Batch size: 256"
-            echo "  - Number of heads: 5"
-            echo "  - Overcluster factor: 10"
-            echo "  - Lambda sparse: 0.1"
-            echo "  - Lambda intra: 0.1"
+            echo "  - Epochs: 200"
+            echo "  - Batch size: 512"
+            echo "  - Number of heads: 4"
+            echo "  - Overcluster factor: 3"
+            echo "  - Lambda sparse: 0.01"
+            echo "  - Lambda intra: 0.01"
             echo "  - Pretrained checkpoint: $PRETRAIN_CHECKPOINT"
             echo "  - Concept checkpoint: $CONCEPT_CHECKPOINT"
             echo ""
@@ -196,22 +196,22 @@ spec:
                 --concept_checkpoint "$CONCEPT_CHECKPOINT" \
                 --num_labeled_classes $NUM_LABELED \
                 --num_unlabeled_classes $NUM_UNLABELED \
-                --lambda_sparse 0.1 \
-                --lambda_intra 0.1 \
+                --lambda_sparse 0.01 \
+                --lambda_intra 0.01 \
                 --gpus 1 \
                 --precision 16 \
-                --max_epochs 500 \
-                --batch_size 256 \
+                --max_epochs 200 \
+                --batch_size 512 \
                 --arch $ARCH \
-                --base_lr 0.4 \
+                --base_lr 0.1 \
                 --min_lr 0.001 \
                 --momentum_opt 0.9 \
                 --weight_decay_opt 1.5e-4 \
                 --warmup_epochs 10 \
                 --proj_dim 256 \
                 --hidden_dim 2048 \
-                --overcluster_factor 10 \
-                --num_heads 5 \
+                --overcluster_factor 3 \
+                --num_heads 4 \
                 --num_hidden_layers 1 \
                 --num_iters_sk 3 \
                 --epsilon_sk 0.05 \

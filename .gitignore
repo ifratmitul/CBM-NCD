@@ -10,6 +10,7 @@ data/places365.zip
 saved_models/
 
 .DS_Store
+.claude
 
 
 # Byte-compiled / optimized / DLL files

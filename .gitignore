@@ -10,6 +10,9 @@ data/places365.zip
 saved_models/
 
 .DS_Store
+.claude
+/snippets-of-label-free-paper-code
+evaluate_cbm.ipynb
 
 
 # Byte-compiled / optimized / DLL files

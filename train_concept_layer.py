@@ -13,6 +13,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
 import os
+import random
 from tqdm import tqdm
 from argparse import ArgumentParser
 from datetime import datetime
@@ -266,86 +267,122 @@ def compute_clip_features(clip_model, dataloader, concepts, device, dataset_name
     return image_features.to(device), text_features.to(device), clip_matrix.to(device)
 
 
-def train_projection_layer(projection, features, clip_matrix, args, device):
+def train_projection_layer(projection, train_features, train_clip_matrix,
+                           val_features, val_clip_matrix, args, device):
     """
     Train concept projection layer W_c using CLIP alignment.
-    
-    Uses cos_cubed similarity loss from Label-Free CBM.
-    
+
+    Follows Label-Free CBM training procedure exactly:
+    - Check validation every 50 iterations
+    - Save best weights when validation improves
+    - Stop when validation loss starts increasing
+    - Restore best weights at end
+
     Args:
         projection: ConceptProjection module
-        features: [N, feat_dim] encoder features
-        clip_matrix: [N, K] CLIP activation matrix P
+        train_features: [N_train, feat_dim] training encoder features
+        train_clip_matrix: [N_train, K] training CLIP activation matrix P
+        val_features: [N_val, feat_dim] validation encoder features
+        val_clip_matrix: [N_val, K] validation CLIP activation matrix P
         args: Training arguments
         device: torch device
-    
+
     Returns:
-        projection: Trained projection layer
+        projection: Trained projection layer (with best weights restored)
         train_losses: List of training losses
     """
     print(f"\n{'='*60}")
-    print(f"Training concept projection layer...")
+    print(f"Training concept projection layer (Label-Free CBM style)...")
     print(f"{'='*60}\n")
-    
+
     projection.to(device)
-    features = features.to(device)
-    clip_matrix = clip_matrix.to(device)
-    
-    # Optimizer
+    train_features = train_features.to(device)
+    train_clip_matrix = train_clip_matrix.to(device)
+    val_features = val_features.to(device)
+    val_clip_matrix = val_clip_matrix.to(device)
+
+    # Optimizer (same as Label-Free CBM)
     optimizer = torch.optim.Adam(projection.parameters(), lr=args.learning_rate)
-    
-    # Training loop
+
+    # Training loop with patience-based early stopping
     train_losses = []
-    best_loss = float('inf')
-    patience = 0
-    
-    N = len(features)
-    
+    best_val_loss = float('inf')
+    best_step = 0
+    best_weights = None
+    patience_counter = 0  # Track consecutive non-improvements
+
+    N_train = len(train_features)
+    indices = list(range(N_train))
+    proj_batch_size = min(args.batch_size, N_train)
+
+    print(f"Training samples: {N_train}")
+    print(f"Validation samples: {len(val_features)}")
+    print(f"Batch size: {proj_batch_size}")
+    print(f"Max iterations: {args.n_iters}")
+    print(f"Early stopping patience: {args.patience} validation checks")
+    print(f"Validation check: every 50 iterations\n")
+
     for iteration in range(args.n_iters):
-        # Sample random batch
-        batch_indices = np.random.choice(N, args.batch_size, replace=False)
-        batch_features = features[batch_indices]
-        batch_clip = clip_matrix[batch_indices]
-        
-        # Forward pass
-        concept_activations = projection(batch_features)
+        # Sample random batch (same as Label-Free CBM)
+        batch = torch.LongTensor(random.sample(indices, k=proj_batch_size))
+        batch_features = train_features[batch]
+        batch_clip = train_clip_matrix[batch]
+
+        # Forward pass - NO normalization (matching Label-Free CBM)
+        outs = projection(batch_features)
 
         # Compute cos_cubed similarity loss
-        # Loss = -mean(similarity(CLIP targets, predicted activations))
-        # cos_similarity_cubed_single returns [K] similarities, one per concept
-        similarities = cos_similarity_cubed_single(batch_clip, concept_activations)
-        loss = -similarities.mean()  # Average over all concepts to get scalar loss
+        loss = -cos_similarity_cubed_single(batch_clip, outs)
+        loss = loss.mean()
 
         # Backward pass
-        optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        optimizer.zero_grad()
 
         train_losses.append(loss.item())
-        
-        # Logging
-        if (iteration + 1) % args.print_freq == 0:
-            avg_loss = np.mean(train_losses[-args.print_freq:])
-            print(f"Iter [{iteration+1}/{args.n_iters}] "
-                  f"Loss: {loss.item():.4f} (avg: {avg_loss:.4f})")
-        
-        # Early stopping
-        if loss.item() < best_loss:
-            best_loss = loss.item()
-            patience = 0
-        else:
-            patience += 1
-            if patience >= args.patience:
-                print(f"\n✓ Early stopping at iteration {iteration+1}")
-                print(f"✓ Best loss: {best_loss:.4f}\n")
-                break
-    
+
+        # Validation check every 50 iterations
+        if iteration % 50 == 0 or iteration == args.n_iters - 1:
+            with torch.no_grad():
+                val_output = projection(val_features)
+                val_loss = -cos_similarity_cubed_single(val_clip_matrix, val_output)
+                val_loss = val_loss.mean()
+
+            if iteration == 0:
+                # First iteration - initialize best
+                best_val_loss = val_loss
+                best_step = iteration
+                best_weights = projection.projection.weight.clone()
+                print(f"Step:{iteration:4d}, Train sim:{-loss.item():.4f}, Val sim:{-val_loss.item():.4f}")
+            elif val_loss < best_val_loss:
+                # Validation improved - save weights and reset patience
+                best_val_loss = val_loss
+                best_step = iteration
+                best_weights = projection.projection.weight.clone()
+                patience_counter = 0
+                print(f"Step:{iteration:4d}, Train sim:{-loss.item():.4f}, Val sim:{-val_loss.item():.4f} ✓ (new best)")
+            else:
+                # Validation did not improve - increment patience counter
+                patience_counter += 1
+                print(f"Step:{iteration:4d}, Train sim:{-loss.item():.4f}, Val sim:{-val_loss.item():.4f} (patience: {patience_counter}/{args.patience})")
+
+                if patience_counter >= args.patience:
+                    print(f"\n✓ Early stopping at iteration {iteration}")
+                    print(f"✓ No improvement for {args.patience} consecutive validation checks")
+                    break
+
+    # Restore best weights (critical)
+    projection.projection.weight.data = best_weights
+    print(f"\n✓ Restored best weights from step {best_step}")
+    print(f"✓ Best validation similarity: {-best_val_loss.item():.4f}")
+
     print(f"\n{'='*60}")
     print(f"Training complete!")
-    print(f"Final loss: {train_losses[-1]:.4f}")
-    print(f"Best loss: {best_loss:.4f}")
+    print(f"Best step: {best_step}")
+    print(f"Best val similarity: {-best_val_loss.item():.4f}")
     print(f"{'='*60}\n")
-    
+
     return projection, train_losses
 
 
@@ -430,25 +467,36 @@ def filter_concepts(projection, features, clip_matrix, concepts, cutoff, device)
     return good_concepts, similarities
 
 
-def save_checkpoint(projection, concepts, good_concepts, similarities, save_path):
+def save_checkpoint(projection, concepts, good_concepts, similarities, save_path,
+                    proj_mean=None, proj_std=None):
     """
     Save trained concept layer checkpoint.
-    
+
     Args:
         projection: Trained ConceptProjection
         concepts: Full list of concepts
         good_concepts: Indices of interpretable concepts
         similarities: Similarity scores
         save_path: Path to save checkpoint
+        proj_mean: Mean of concept activations for normalization
+        proj_std: Std of concept activations for normalization
     """
     print(f"\n{'='*60}")
     print(f"Saving checkpoint...")
     print(f"{'='*60}\n")
-    
+
     # Extract weights for good concepts only
     full_weights = projection.projection.weight.data  # [K, feat_dim]
     filtered_weights = full_weights[good_concepts]    # [K', feat_dim]
-    
+
+    # Filter mean/std to match good concepts
+    if proj_mean is not None and proj_std is not None:
+        filtered_mean = proj_mean[good_concepts]
+        filtered_std = proj_std[good_concepts]
+    else:
+        filtered_mean = None
+        filtered_std = None
+
     # Create checkpoint
     checkpoint = {
         'W_c': filtered_weights,
@@ -459,6 +507,9 @@ def save_checkpoint(projection, concepts, good_concepts, similarities, save_path
         'feature_dim': projection.projection.in_features,
         'all_concepts': concepts,  # Keep for reference
         'all_similarities': similarities,
+        # NEW: Add normalization parameters (Label-Free CBM style)
+        'proj_mean': filtered_mean,
+        'proj_std': filtered_std,
     }
     
     # Save
@@ -542,26 +593,72 @@ def main(args):
     clip_image_features, clip_text_features, clip_matrix = compute_clip_features(
         clip_model, train_loader, concepts, device, dataset_name=args.dataset
     )
-    
-    # ========== 7. Initialize Projection Layer ==========
+
+    # ========== 7. Create Train/Val Split (80/20) ==========
+    # Following Label-Free CBM: use separate validation set for early stopping
+    print(f"\n{'='*60}")
+    print(f"Creating train/val split (80/20)...")
+    print(f"{'='*60}\n")
+
+    N = len(backbone_features)
+    indices = list(range(N))
+    random.shuffle(indices)
+
+    split_idx = int(0.8 * N)
+    train_indices = indices[:split_idx]
+    val_indices = indices[split_idx:]
+
+    train_features = backbone_features[train_indices]
+    val_features = backbone_features[val_indices]
+    train_clip_matrix = clip_matrix[train_indices]
+    val_clip_matrix = clip_matrix[val_indices]
+
+    print(f"✓ Training samples: {len(train_features)}")
+    print(f"✓ Validation samples: {len(val_features)}\n")
+
+    # ========== 8. Initialize Projection Layer ==========
     projection = ConceptProjection(feat_dim, len(concepts))
-    
-    # ========== 8. Train Projection Layer ==========
+
+    # ========== 9. Train Projection Layer ==========
+    # Following Label-Free CBM training procedure exactly
     projection, train_losses = train_projection_layer(
-        projection, backbone_features, clip_matrix, args, device
+        projection, train_features, train_clip_matrix,
+        val_features, val_clip_matrix, args, device
     )
-    
-    # ========== 9. Filter Concepts ==========
+
+    # ========== 10. Compute Normalization Parameters (Label-Free CBM style) ==========
+    print(f"\n{'='*60}")
+    print(f"Computing normalization parameters...")
+    print(f"{'='*60}\n")
+
+    with torch.no_grad():
+        # Compute concept activations for all training data
+        all_concept_acts = projection(backbone_features.to(device))
+
+        # Compute mean and std across all samples (per-concept)
+        proj_mean = all_concept_acts.mean(dim=0)  # [num_concepts]
+        proj_std = all_concept_acts.std(dim=0)    # [num_concepts]
+
+        # Avoid division by zero
+        proj_std = torch.clamp(proj_std, min=1e-8)
+
+    print(f"✓ Concept activation statistics:")
+    print(f"  - Mean range: [{proj_mean.min():.4f}, {proj_mean.max():.4f}]")
+    print(f"  - Std range: [{proj_std.min():.4f}, {proj_std.max():.4f}]")
+
+    # ========== 11. Filter Concepts ==========
+    # Use full dataset for filtering (not just training split)
     good_concepts, similarities = filter_concepts(
         projection, backbone_features, clip_matrix, concepts, args.clip_cutoff, device
     )
-    
-    # ========== 10. Save Checkpoint ==========
+
+    # ========== 12. Save Checkpoint ==========
     save_path = os.path.join(
         args.checkpoint_dir,
         f"concept_layer-{args.arch}-{args.dataset}-{args.comment}.pth"
     )
-    save_checkpoint(projection, concepts, good_concepts, similarities, save_path)
+    save_checkpoint(projection, concepts, good_concepts, similarities, save_path,
+                    proj_mean=proj_mean.cpu(), proj_std=proj_std.cpu())
     
     print(f"\n{'='*60}")
     print(f"✅ Concept layer training complete!")
@@ -606,8 +703,8 @@ if __name__ == "__main__":
                         help="Learning rate")
     parser.add_argument("--clip_cutoff", default=0.25, type=float,
                         help="CLIP similarity cutoff for filtering concepts")
-    parser.add_argument("--patience", default=200, type=int,
-                        help="Early stopping patience")
+    parser.add_argument("--patience", default=5, type=int,
+                        help="Early stopping patience (number of validation checks without improvement)")
     parser.add_argument("--print_freq", default=100, type=int,
                         help="Print frequency")
     

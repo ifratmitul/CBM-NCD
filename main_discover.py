@@ -70,15 +70,22 @@ class Discoverer(pl.LightningModule):
             print(f"\n{'='*60}")
             print(f"Loading concept checkpoint for CB-NCD...")
             print(f"{'='*60}\n")
-            
+
             concept_ckpt = torch.load(self.hparams.concept_checkpoint, map_location='cpu')
             self.num_concepts = concept_ckpt['num_concepts']
             self.concepts = concept_ckpt['concepts']
             self.concept_weights = concept_ckpt['W_c']
-            
+            # Load normalization parameters (Label-Free CBM style)
+            self.proj_mean = concept_ckpt.get('proj_mean', None)
+            self.proj_std = concept_ckpt.get('proj_std', None)
+
             print(f"✓ Loaded {self.num_concepts} concepts")
             print(f"✓ Sample concepts: {self.concepts[:5]}")
-            print(f"✓ Concept weights shape: {self.concept_weights.shape}\n")
+            print(f"✓ Concept weights shape: {self.concept_weights.shape}")
+            if self.proj_mean is not None:
+                print(f"✓ Normalization parameters loaded (Label-Free CBM style)")
+            else:
+                print(f"⚠ No normalization parameters found (older checkpoint)")
         else:
             print(f"\n{'='*60}")
             print(f"Running standard UNO (no concepts)")
@@ -109,19 +116,28 @@ class Discoverer(pl.LightningModule):
             state_dict = {k: v for k, v in state_dict.items() if ("head_lab" not in k)}
         self.model.load_state_dict(state_dict, strict=False)
 
-        # ⭐ NEW: Load trained concept layer weights
+        # Load trained concept layer weights and normalization
         if self.use_concepts:
             print(f"\n{'='*60}")
             print(f"Loading concept layer weights into model...")
             print(f"{'='*60}\n")
-            
+
             self.model.concept_layer.weight.data = self.concept_weights.to(self.device)
-            
+
+            # Load normalization parameters (Label-Free CBM style)
+            if self.proj_mean is not None and self.proj_std is not None:
+                self.model.proj_mean = self.proj_mean.to(self.device)
+                self.model.proj_std = self.proj_std.to(self.device)
+                print(f"✓ Normalization parameters loaded into model")
+            else:
+                # Fallback: identity transform (mean=0, std=1)
+                print(f"⚠ Using identity normalization (no proj_mean/proj_std in checkpoint)")
+
             # Optionally freeze concept layer (recommended for stability)
             # Uncomment to freeze:
-            # for param in self.model.concept_layer.parameters():
-            #     param.requires_grad = False
-            
+            for param in self.model.concept_layer.parameters():
+                param.requires_grad = False
+
             print(f"✓ Concept layer weights loaded")
             print(f"✓ Concept layer trainable: {self.model.concept_layer.weight.requires_grad}\n")
 
@@ -176,7 +192,7 @@ class Discoverer(pl.LightningModule):
                 loss += self.cross_entropy_loss(logits[other_view], targets[view])
         return loss / (self.hparams.num_large_crops * (self.hparams.num_crops - 1))
 
-    # NEW: Concept sparsity loss
+    # Concept sparsity loss
     # def concept_sparsity_loss(self, concept_activations, cluster_assignments):
     #     """
     #     Encourage sparse concept usage per cluster.

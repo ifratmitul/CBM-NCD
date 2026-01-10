@@ -10,7 +10,11 @@ data/places365.zip
 saved_models/
 
 .DS_Store
-
+.claude
+/snippets-of-label-free-paper-code
+evaluate_cbm.ipynb
+/checkpoints
+/visualizations
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

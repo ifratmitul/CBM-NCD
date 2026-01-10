@@ -140,8 +140,9 @@ spec:
                 echo "  - Pretrained encoder: $ENCODER_CHECKPOINT"
                 echo "  - Concept set: $CONCEPT_SET"
                 echo "  - Iterations: 2000"
-                echo "  - Batch size: 512"
+                echo "  - Batch size: 256"
                 echo "  - CLIP cutoff: 0.25"
+                echo "  - Patience: 5 validation checks"
                 echo ""
 
                 python train_concept_layer.py \
@@ -151,13 +152,18 @@ spec:
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --arch $ARCH \
-                    --n_iters 2000 \
+                    --n_iters 1000 \
                     --batch_size 256 \
-                    --clip_cutoff 0.25 \
+                    --proj_batch_size 50000 \
+                    --clip_cutoff 0.35 \
+                    --patience 5 \
                     --comment "$COMMENT" \
                     --data_dir datasets \
                     --checkpoint_dir checkpoints \
-                    --num_workers 8
+                    --num_workers 8 \
+                    --log_dir logs \
+                    --project CB-NCD \
+                    --entity ifrat-ikhtear-university-of-south-dakota
 
                 echo ""
                 echo "Concept layer training completed!"
@@ -173,59 +179,111 @@ spec:
             # STAGE 3: DISCOVERY (CB-NCD)
             # ============================================================
 
-            echo "----------------------------------------"
-            echo "Stage 3: Novel Class Discovery (CB-NCD)"
-            echo "----------------------------------------"
-            echo "Parameters:"
-            echo "  - Dataset: $DATASET"
-            echo "  - Labeled classes: $NUM_LABELED"
-            echo "  - Unlabeled classes: $NUM_UNLABELED"
-            echo "  - Epochs: 500"
-            echo "  - Batch size: 256"
-            echo "  - Number of heads: 5"
-            echo "  - Overcluster factor: 10"
-            echo "  - Lambda sparse: 0.1"
-            echo "  - Lambda intra: 0.1"
-            echo "  - Pretrained checkpoint: $PRETRAIN_CHECKPOINT"
-            echo "  - Concept checkpoint: $CONCEPT_CHECKPOINT"
-            echo ""
+            DISCOVERY_CHECKPOINT="checkpoints/discover-CB-NCD-${ARCH}-${DATASET}-${COMMENT}_cbncd-final.pth"
 
-            python main_discover.py \
-                --dataset $DATASET \
-                --pretrained "$PRETRAIN_CHECKPOINT" \
-                --concept_checkpoint "$CONCEPT_CHECKPOINT" \
-                --num_labeled_classes $NUM_LABELED \
-                --num_unlabeled_classes $NUM_UNLABELED \
-                --lambda_sparse 0.1 \
-                --lambda_intra 0.1 \
-                --gpus 1 \
-                --precision 16 \
-                --max_epochs 500 \
-                --batch_size 256 \
-                --arch $ARCH \
-                --base_lr 0.4 \
-                --min_lr 0.001 \
-                --momentum_opt 0.9 \
-                --weight_decay_opt 1.5e-4 \
-                --warmup_epochs 10 \
-                --proj_dim 256 \
-                --hidden_dim 2048 \
-                --overcluster_factor 10 \
-                --num_heads 5 \
-                --num_hidden_layers 1 \
-                --num_iters_sk 3 \
-                --epsilon_sk 0.05 \
-                --temperature 0.1 \
-                --comment "${COMMENT}_cbncd" \
-                --data_dir datasets \
-                --log_dir logs \
-                --project CB-NCD \
-                --entity ifrat-ikhtear-university-of-south-dakota \
-                --num_workers 10
+            if [ ! -f "$DISCOVERY_CHECKPOINT" ]; then
+                echo "----------------------------------------"
+                echo "Stage 3: Novel Class Discovery (CB-NCD)"
+                echo "----------------------------------------"
+                echo "Parameters:"
+                echo "  - Dataset: $DATASET"
+                echo "  - Labeled classes: $NUM_LABELED"
+                echo "  - Unlabeled classes: $NUM_UNLABELED"
+                echo "  - Epochs: 200"
+                echo "  - Batch size: 256"
+                echo "  - Number of heads: 4"
+                echo "  - Overcluster factor: 3"
+                echo "  - Lambda sparse: 0.01"
+                echo "  - Lambda intra: 0.01"
+                echo "  - Pretrained checkpoint: $PRETRAIN_CHECKPOINT"
+                echo "  - Concept checkpoint: $CONCEPT_CHECKPOINT"
+                echo ""
 
-            echo ""
-            echo "CB-NCD Discovery phase completed!"
-            echo ""
+                python main_discover.py \
+                    --dataset $DATASET \
+                    --pretrained "$PRETRAIN_CHECKPOINT" \
+                    --concept_checkpoint "$CONCEPT_CHECKPOINT" \
+                    --num_labeled_classes $NUM_LABELED \
+                    --num_unlabeled_classes $NUM_UNLABELED \
+                    --lambda_sparse 0.01 \
+                    --lambda_intra 0.01 \
+                    --gpus 1 \
+                    --precision 16 \
+                    --max_epochs 200 \
+                    --batch_size 256 \
+                    --arch $ARCH \
+                    --base_lr 0.1 \
+                    --min_lr 0.001 \
+                    --momentum_opt 0.9 \
+                    --weight_decay_opt 1.5e-4 \
+                    --warmup_epochs 10 \
+                    --proj_dim 256 \
+                    --hidden_dim 2048 \
+                    --overcluster_factor 3 \
+                    --num_heads 4 \
+                    --num_hidden_layers 1 \
+                    --num_iters_sk 3 \
+                    --epsilon_sk 0.05 \
+                    --temperature 0.1 \
+                    --comment "${COMMENT}_cbncd" \
+                    --data_dir datasets \
+                    --log_dir logs \
+                    --project CB-NCD \
+                    --entity ifrat-ikhtear-university-of-south-dakota \
+                    --num_workers 10
+
+                echo ""
+                echo "CB-NCD Discovery phase completed!"
+                echo ""
+            else
+                echo "Discovery checkpoint already exists: $DISCOVERY_CHECKPOINT"
+                echo "Skipping discovery stage..."
+                echo ""
+            fi
+
+            # ============================================================
+            # STAGE 4: TRAIN SPARSE PROBE (for Label-Free CBM style visualization)
+            # ============================================================
+
+            SPARSE_PROBE_CHECKPOINT="checkpoints/sparse_probe-${ARCH}-${DATASET}-lam0.001.pth"
+
+            if [ ! -f "$SPARSE_PROBE_CHECKPOINT" ]; then
+                echo "----------------------------------------"
+                echo "Stage 4: Training Sparse Linear Probe"
+                echo "----------------------------------------"
+                echo "Parameters:"
+                echo "  - Discovery checkpoint: $DISCOVERY_CHECKPOINT"
+                echo "  - Concept checkpoint: $CONCEPT_CHECKPOINT"
+                echo "  - L1 lambda (sparsity): 0.001"
+                echo "  - Epochs: 100"
+                echo "  - Batch size: 256"
+                echo ""
+
+                python train_sparse_probe.py \
+                    --discovery_checkpoint "$DISCOVERY_CHECKPOINT" \
+                    --concept_checkpoint "$CONCEPT_CHECKPOINT" \
+                    --dataset $DATASET \
+                    --num_labeled_classes $NUM_LABELED \
+                    --num_unlabeled_classes $NUM_UNLABELED \
+                    --arch $ARCH \
+                    --num_heads 4 \
+                    --overcluster_factor 3 \
+                    --epochs 100 \
+                    --batch_size 256 \
+                    --learning_rate 0.01 \
+                    --lam 0.001 \
+                    --checkpoint_dir checkpoints \
+                    --data_dir datasets
+
+                echo ""
+                echo "Sparse probe training completed!"
+                echo "Checkpoint saved to: $SPARSE_PROBE_CHECKPOINT"
+                echo ""
+            else
+                echo "Sparse probe checkpoint already exists: $SPARSE_PROBE_CHECKPOINT"
+                echo "Skipping sparse probe training..."
+                echo ""
+            fi
 
             # ============================================================
             # SYNC RESULTS TO WANDB
@@ -267,11 +325,15 @@ spec:
             echo "  - Stage 1 (Pretrain): 200 epochs"
             echo "  - Stage 2 (Concepts): 2000 iters"
             echo "  - Stage 3 (Discovery): 200 epochs"
+            echo "  - Stage 4 (Sparse Probe): 100 epochs"
             echo ""
             echo "Outputs:"
             echo "  - Checkpoints: /data/CB-NCD/checkpoints/"
             echo "  - Logs: /data/CB-NCD/logs/"
             echo "  - Wandb Project: https://wandb.ai/ifrat-ikhtear-university-of-south-dakota/CB-NCD"
+            echo ""
+            echo "Sparse Probe (for visualization):"
+            echo "  - $SPARSE_PROBE_CHECKPOINT"
             echo ""
 
             # List generated files

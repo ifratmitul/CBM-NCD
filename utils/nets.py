@@ -93,7 +93,7 @@ class MultiHeadResNet(nn.Module):
         super().__init__()
 
         # backbone
-        self.encoder = models.__dict__[arch]()
+        self.encoder = models.__dict__[arch](weights='IMAGENET1K_V1')
         self.feat_dim = self.encoder.fc.weight.shape[1]
         self.encoder.fc = nn.Identity()
 
@@ -108,15 +108,19 @@ class MultiHeadResNet(nn.Module):
         if self.use_concepts:
             self.concept_layer = nn.Linear(self.feat_dim, num_concepts, bias=False)
             head_input_dim = num_concepts  # Heads take concepts as input
+            # Normalization parameters (Label-Free CBM style)
+            # These will be loaded from checkpoint, initialized to identity transform
+            self.register_buffer('proj_mean', torch.zeros(num_concepts))
+            self.register_buffer('proj_std', torch.ones(num_concepts))
         else:
             head_input_dim = self.feat_dim  # Heads take features as input (Stage 1)
 
-        # ⭐ FIXED: Heads now use correct input dimension
+        # Heads input dimension
         self.head_lab = Prototypes(head_input_dim, num_labeled)
         
         if num_heads is not None:
             self.head_unlab = MultiHead(
-                input_dim=head_input_dim,  # ⭐ FIXED: Now uses concepts or features
+                input_dim=head_input_dim,  # uses concepts or features
                 hidden_dim=hidden_dim,
                 output_dim=proj_dim,
                 num_prototypes=num_unlabeled,
@@ -124,7 +128,7 @@ class MultiHeadResNet(nn.Module):
                 num_hidden_layers=num_hidden_layers,
             )
             self.head_unlab_over = MultiHead(
-                input_dim=head_input_dim,  # ⭐ FIXED: Now uses concepts or features
+                input_dim=head_input_dim,  # uses concepts or features
                 hidden_dim=hidden_dim,
                 output_dim=proj_dim,
                 num_prototypes=num_unlabeled * overcluster_factor,
@@ -134,12 +138,15 @@ class MultiHeadResNet(nn.Module):
 
     @torch.no_grad()
     def _reinit_all_layers(self):
-        for m in self.modules():
-            if isinstance(m, nn.Conv2d):
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-            elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
-                nn.init.constant_(m.weight, 1)
-                nn.init.constant_(m.bias, 0)
+        # for m in self.modules():
+        #     if isinstance(m, nn.Conv2d):
+        #         nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+        #     elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
+        #         nn.init.constant_(m.weight, 1)
+        #         nn.init.constant_(m.bias, 0)
+        # Only reinitialize conv1 since we modified its kernel size (7x7 → 3x3)
+        # Keep all other ImageNet pretrained weights for semantic features
+        nn.init.kaiming_normal_(self.encoder.conv1.weight, mode="fan_out", nonlinearity="relu")
 
     @torch.no_grad()
     def normalize_prototypes(self):
@@ -149,16 +156,18 @@ class MultiHeadResNet(nn.Module):
             self.head_unlab_over.normalize_prototypes()
 
     def forward_heads(self, feats):
-        # ⭐ NEW: Apply concept bottleneck if enabled
+        # Apply concept bottleneck if enabled
         if self.use_concepts:
             # Project features to concept space
-            concepts = self.concept_layer(F.normalize(feats))
+            concepts_raw = self.concept_layer(feats)
+            # Apply Label-Free CBM style normalization
+            concepts = (concepts_raw - self.proj_mean) / self.proj_std
             head_input = concepts
         else:
             # Use features directly (Stage 1 pretraining)
             head_input = feats
-        
-        # ⭐ FIXED: Now using concepts (or features in Stage 1)
+
+        # Normalize before classification heads (standard practice)
         out = {"logits_lab": self.head_lab(F.normalize(head_input))}
         
         if hasattr(self, "head_unlab"):

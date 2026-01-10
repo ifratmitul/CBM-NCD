@@ -301,7 +301,12 @@ def main(args):
         num_concepts=num_concepts,
     )
 
-    model.load_state_dict(discovery_ckpt['model_state_dict'])
+    # Load weights with strict=False to handle missing proj_mean/proj_std in older checkpoints
+    missing, unexpected = model.load_state_dict(discovery_ckpt['model_state_dict'], strict=False)
+    if missing:
+        print(f"Note: Missing keys (expected for older checkpoints): {missing}")
+    if unexpected:
+        print(f"Warning: Unexpected keys: {unexpected}")
 
     # Load normalization parameters
     if 'proj_mean' in concept_ckpt and concept_ckpt['proj_mean'] is not None:

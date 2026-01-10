@@ -18,6 +18,8 @@ from tqdm import tqdm
 from argparse import ArgumentParser
 from datetime import datetime
 
+import wandb
+
 # Import from Label-Free CBM
 from utils.similarity import cos_similarity_cubed_single
 import clip
@@ -92,14 +94,117 @@ def load_uno_encoder(checkpoint_path, arch, low_res):
         encoder.maxpool = nn.Identity()
     
     # Load weights
+    print(f"Before load - conv1 weight sum: {encoder.conv1.weight.sum().item():.4f}")
     encoder.load_state_dict(encoder_state)
+    print(f"After load - conv1 weight sum: {encoder.conv1.weight.sum().item():.4f}")
+
     encoder.eval()
+
+    print(f"\n{'='*60}")
+    print(f"DEBUG: Encoder Statistics")
+    print(f"{'='*60}")
+    print(f"conv1 weight sum: {encoder.conv1.weight.sum().item():.4f}")
+    print(f"conv1 weight mean: {encoder.conv1.weight.mean().item():.6f}")
+    print(f"conv1 weight std: {encoder.conv1.weight.std().item():.6f}")
+    # Check last layer (layer4)
+    layer4_weight = list(encoder.layer4.parameters())[0]
+    print(f"layer4 weight mean: {layer4_weight.mean().item():.6f}")
+    print(f"layer4 weight std: {layer4_weight.std().item():.6f}")
+    print(f"{'='*60}\n")
     
     print(f"Loaded encoder: {arch}")
     print(f"Feature dimension: {feat_dim}")
     print(f"Low-res mode: {low_res}\n")
     
     return encoder, feat_dim
+
+@torch.no_grad()
+def extract_all_features(encoder, clip_model, dataloader, concepts, device, dataset_name="CIFAR10"):
+    """
+    Extract BOTH encoder and CLIP features in a SINGLE PASS to ensure alignment.
+    
+    CRITICAL: Iterating through a shuffled dataloader twice gives different orderings!
+    This function ensures backbone_features[i] and clip_matrix[i] are from the SAME image.
+    """
+    from torchvision import transforms
+    
+    print(f"\n{'='*60}")
+    print(f"Extracting encoder + CLIP features (single pass)...")
+    print(f"{'='*60}\n")
+    
+    # CLIP preprocessing
+    clip_resize = transforms.Compose([
+        transforms.Resize((224, 224), interpolation=transforms.InterpolationMode.BICUBIC),
+        transforms.Normalize(
+            mean=(0.48145466, 0.4578275, 0.40821073),
+            std=(0.26862954, 0.26130258, 0.27577711)
+        )
+    ])
+    
+    # Dataset-specific denormalization
+    if "CIFAR" in dataset_name:
+        data_mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(1, 3, 1, 1).to(device)
+        data_std = torch.tensor([0.2023, 0.1994, 0.2010]).view(1, 3, 1, 1).to(device)
+    else:
+        data_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(device)
+        data_std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).to(device)
+    
+    # 1. Compute text features once (concepts don't need alignment)
+    print("Computing text embeddings for concepts...")
+    text_tokens = clip.tokenize([f"{c}" for c in concepts]).to(device)
+    text_features = clip_model.encode_text(text_tokens)
+    text_features = F.normalize(text_features, dim=1).cpu().float()
+    print(f"Text features: {text_features.shape}\n")
+    
+    all_encoder_features = []
+    all_clip_image_features = []
+    all_labels = []
+    
+    encoder.eval()
+    clip_model.eval()
+    
+    # 2. Single pass - extract BOTH features from SAME images
+    for images, labels in tqdm(dataloader, desc="Extracting aligned features"):
+        if isinstance(images, list):
+            images = images[0]
+        images = images.to(device)
+        
+        # Encoder features
+        enc_feats = encoder(images)
+        all_encoder_features.append(enc_feats.cpu())
+        
+        # CLIP features (SAME images!)
+        images_clip = images * data_std + data_mean
+        images_clip = images_clip.clamp(0, 1)
+        images_clip = clip_resize(images_clip)
+        
+        clip_feats = clip_model.encode_image(images_clip)
+        clip_feats = F.normalize(clip_feats, dim=1)
+        all_clip_image_features.append(clip_feats.cpu())
+        
+        all_labels.append(labels)
+    
+    # 3. Concatenate
+    encoder_features = torch.cat(all_encoder_features, dim=0)
+    clip_image_features = torch.cat(all_clip_image_features, dim=0).float()
+    labels = torch.cat(all_labels, dim=0)
+    
+    # 4. Compute CLIP matrix P = E_I(x) @ E_T(c)^T
+    clip_matrix = clip_image_features @ text_features.T
+    
+    # Debug stats
+    print(f"\n{'='*60}")
+    print(f"DEBUG: Aligned Feature Statistics")
+    print(f"{'='*60}")
+    print(f"Encoder features: {encoder_features.shape}")
+    print(f"  Mean: {encoder_features.mean():.4f}, Std: {encoder_features.std():.4f}")
+    print(f"CLIP image features: {clip_image_features.shape}")
+    print(f"CLIP matrix P: {clip_matrix.shape}")
+    print(f"  Mean: {clip_matrix.mean():.4f}, Std: {clip_matrix.std():.4f}")
+    print(f"  Range: [{clip_matrix.min():.4f}, {clip_matrix.max():.4f}]")
+    print(f"{'='*60}\n")
+    
+    return encoder_features, labels, clip_image_features, text_features, clip_matrix
 
 
 def load_concepts(concept_set_path):
@@ -159,6 +264,20 @@ def extract_features(encoder, dataloader, device):
     
     features = torch.cat(all_features, dim=0)
     labels = torch.cat(all_labels, dim=0)
+
+    # ========== DEBUG: Check feature statistics ==========
+    print(f"\n{'='*60}")
+    print(f"DEBUG: Backbone Feature Statistics")
+    print(f"{'='*60}")
+    print(f"Shape: {features.shape}")
+    print(f"Mean: {features.mean().item():.4f}")
+    print(f"Std: {features.std().item():.4f}")
+    print(f"Min: {features.min().item():.4f}")
+    print(f"Max: {features.max().item():.4f}")
+    print(f"Norm (per sample, mean): {torch.norm(features, dim=1).mean().item():.4f}")
+    print(f"Any NaN: {torch.isnan(features).any()}")
+    print(f"Any Inf: {torch.isinf(features).any()}")
+    print(f"{'='*60}\n")
     
     print(f"\n✓ Extracted features: {features.shape}")
     print(f"✓ Labels: {labels.shape}\n")
@@ -166,109 +285,8 @@ def extract_features(encoder, dataloader, device):
     return features, labels
 
 
-@torch.no_grad()
-def compute_clip_features(clip_model, dataloader, concepts, device, dataset_name="CIFAR10"):
-    """
-    Compute CLIP embeddings for images and concepts.
-
-    Args:
-        clip_model: CLIP model
-        dataloader: DataLoader with images
-        concepts: List of concept strings
-        device: torch device
-        dataset_name: Name of dataset (for normalization parameters)
-
-    Returns:
-        image_features: [N, clip_dim] CLIP image embeddings
-        text_features: [K, clip_dim] CLIP text embeddings
-        clip_matrix: [N, K] similarity matrix P
-    """
-    from torchvision import transforms
-
-    print(f"\n{'='*60}")
-    print(f"Computing CLIP embeddings...")
-    print(f"{'='*60}\n")
-
-    # 1. Compute CLIP text features (concept embeddings)
-    print("Computing text embeddings for concepts...")
-    text_tokens = clip.tokenize([f"{concept}" for concept in concepts]).to(device)
-
-    # Process in batches to avoid OOM
-    batch_size = 256
-    text_features_list = []
-    for i in tqdm(range(0, len(text_tokens), batch_size), desc="Text embeddings"):
-        batch = text_tokens[i:i+batch_size]
-        text_feats = clip_model.encode_text(batch)
-        text_feats = F.normalize(text_feats, dim=1)
-        text_features_list.append(text_feats.cpu())
-
-    text_features = torch.cat(text_features_list, dim=0)
-
-    print(f"Text features: {text_features.shape}\n")
-
-    # 2. Compute CLIP image features
-    # CLIP expects 224x224 images, so we need to resize from CIFAR's 32x32
-    print("Computing image embeddings...")
-    print("Note: Resizing images to 224x224 for CLIP...")
-    all_image_features = []
-
-    # Create a resize transform to upsample small images to CLIP's expected size
-    # CLIP's preprocessing expects PIL images, so we'll use a simple resize for tensors
-    clip_resize = transforms.Compose([
-        transforms.Resize((224, 224), interpolation=transforms.InterpolationMode.BICUBIC),
-        transforms.Normalize(
-            mean=(0.48145466, 0.4578275, 0.40821073),
-            std=(0.26862954, 0.26130258, 0.27577711)
-        )
-    ])
-
-    # Denormalize transform (undo UNO's normalization to get back to [0,1] range)
-    # Select normalization values based on dataset
-    if "CIFAR" in dataset_name:
-        # CIFAR normalization: mean=(0.4914, 0.4822, 0.4465), std=(0.2023, 0.1994, 0.2010)
-        data_mean = torch.tensor([0.4914, 0.4822, 0.4465]).view(1, 3, 1, 1).to(device)
-        data_std = torch.tensor([0.2023, 0.1994, 0.2010]).view(1, 3, 1, 1).to(device)
-    else:
-        # ImageNet normalization: mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)
-        data_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(device)
-        data_std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).to(device)
-
-    for images, _ in tqdm(dataloader, desc="Image embeddings"):
-        # Handle multi-crop transforms (returns list of tensors)
-        if isinstance(images, list):
-            images = images[0]  # Use first (large) crop only
-        images = images.to(device)
-
-        # Denormalize from UNO preprocessing (back to [0,1] range)
-        images = images * data_std + data_mean
-        images = images.clamp(0, 1)
-
-        # Resize to 224x224 and apply CLIP normalization
-        images = clip_resize(images)
-
-        image_feats = clip_model.encode_image(images)
-        image_feats = F.normalize(image_feats, dim=1)
-        all_image_features.append(image_feats.cpu())
-
-    image_features = torch.cat(all_image_features, dim=0)
-
-    print(f"Image features: {image_features.shape}\n")
-
-    # 3. Compute CLIP activation matrix P = E_I(x) @ E_T(c)^T
-    # Convert to float32 for CPU matrix multiplication (half precision not supported on CPU)
-    print("Computing CLIP activation matrix P...")
-    image_features = image_features.float()
-    text_features = text_features.float()
-    clip_matrix = image_features @ text_features.T
-
-    print(f"CLIP matrix P: {clip_matrix.shape}")
-    print(f"P range: [{clip_matrix.min():.3f}, {clip_matrix.max():.3f}]\n")
-
-    return image_features.to(device), text_features.to(device), clip_matrix.to(device)
-
-
 def train_projection_layer(projection, train_features, train_clip_matrix,
-                           val_features, val_clip_matrix, args, device):
+                           val_features, val_clip_matrix, args, device, use_wandb=True):
     """
     Train concept projection layer W_c using CLIP alignment.
 
@@ -286,11 +304,28 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
         val_clip_matrix: [N_val, K] validation CLIP activation matrix P
         args: Training arguments
         device: torch device
+        use_wandb: Whether to log metrics to wandb
 
     Returns:
         projection: Trained projection layer (with best weights restored)
         train_losses: List of training losses
     """
+
+    # ========== DEBUG: Check training inputs ==========
+    print(f"\n{'='*60}")
+    print(f"DEBUG: Training Input Statistics")
+    print(f"{'='*60}")
+    print(f"Train features - Mean: {train_features.mean().item():.4f}, Std: {train_features.std().item():.4f}")
+    print(f"Train CLIP matrix - Mean: {train_clip_matrix.mean().item():.4f}, Std: {train_clip_matrix.std().item():.4f}")
+    print(f"Val features - Mean: {val_features.mean().item():.4f}, Std: {val_features.std().item():.4f}")
+    print(f"Val CLIP matrix - Mean: {val_clip_matrix.mean().item():.4f}, Std: {val_clip_matrix.std().item():.4f}")
+    
+    # Check projection layer initialization
+    print(f"\nProjection layer init:")
+    print(f"  Weight mean: {projection.projection.weight.mean().item():.6f}")
+    print(f"  Weight std: {projection.projection.weight.std().item():.6f}")
+    print(f"{'='*60}\n")
+
     print(f"\n{'='*60}")
     print(f"Training concept projection layer (Label-Free CBM style)...")
     print(f"{'='*60}\n")
@@ -313,11 +348,11 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
 
     N_train = len(train_features)
     indices = list(range(N_train))
-    proj_batch_size = min(args.batch_size, N_train)
+    proj_batch_size = min(args.proj_batch_size, N_train)
 
     print(f"Training samples: {N_train}")
     print(f"Validation samples: {len(val_features)}")
-    print(f"Batch size: {proj_batch_size}")
+    print(f"Projection batch size: {proj_batch_size}")
     print(f"Max iterations: {args.n_iters}")
     print(f"Early stopping patience: {args.patience} validation checks")
     print(f"Validation check: every 50 iterations\n")
@@ -331,6 +366,17 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
         # Forward pass - NO normalization (matching Label-Free CBM)
         outs = projection(batch_features)
 
+        # ========== DEBUG: Every 100 iterations ==========
+        if iteration % 100 == 0:
+            print(f"\n--- DEBUG Iteration {iteration} ---")
+            print(f"Projection output - Mean: {outs.mean().item():.4f}, Std: {outs.std().item():.4f}")
+            print(f"Projection output - Min: {outs.min().item():.4f}, Max: {outs.max().item():.4f}")
+            print(f"CLIP target - Mean: {batch_clip.mean().item():.4f}, Std: {batch_clip.std().item():.4f}")
+            
+            # Check correlation between output and target
+            correlation = torch.corrcoef(torch.stack([outs.flatten(), batch_clip.flatten()]))[0,1]
+            print(f"Output-Target correlation: {correlation.item():.4f}")
+
         # Compute cos_cubed similarity loss
         loss = -cos_similarity_cubed_single(batch_clip, outs)
         loss = loss.mean()
@@ -342,12 +388,29 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
 
         train_losses.append(loss.item())
 
+        # Log training loss to wandb
+        if use_wandb:
+            wandb.log({
+                "train/loss": loss.item(),
+                "train/similarity": -loss.item(),
+                "iteration": iteration,
+            })
+
         # Validation check every 50 iterations
         if iteration % 50 == 0 or iteration == args.n_iters - 1:
             with torch.no_grad():
                 val_output = projection(val_features)
                 val_loss = -cos_similarity_cubed_single(val_clip_matrix, val_output)
                 val_loss = val_loss.mean()
+
+            # Log validation metrics to wandb
+            if use_wandb:
+                wandb.log({
+                    "val/loss": val_loss.item(),
+                    "val/similarity": -val_loss.item(),
+                    "val/best_similarity": -best_val_loss.item() if best_val_loss != float('inf') else 0,
+                    "iteration": iteration,
+                })
 
             if iteration == 0:
                 # First iteration - initialize best
@@ -376,6 +439,14 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
     projection.projection.weight.data = best_weights
     print(f"\n✓ Restored best weights from step {best_step}")
     print(f"✓ Best validation similarity: {-best_val_loss.item():.4f}")
+
+    # Log final training summary to wandb
+    if use_wandb:
+        wandb.log({
+            "final/best_step": best_step,
+            "final/best_val_similarity": -best_val_loss.item(),
+            "final/total_iterations": len(train_losses),
+        })
 
     print(f"\n{'='*60}")
     print(f"Training complete!")
@@ -540,14 +611,30 @@ def save_checkpoint(projection, concepts, good_concepts, similarities, save_path
 
 def main(args):
     """Main training pipeline for concept layer."""
-    
+
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+
+    # ========== Initialize Wandb ==========
+    run_name = "-".join(["concept-layer", args.arch, args.dataset, args.comment])
+
+    if args.offline:
+        os.environ["WANDB_MODE"] = "offline"
+
+    wandb.init(
+        project=args.project,
+        entity=args.entity,
+        name=run_name,
+        dir=args.log_dir,
+        config=vars(args),
+    )
+
     print(f"\n{'='*60}")
     print(f"CB-NCD Concept Layer Training")
     print(f"{'='*60}")
     print(f"Device: {device}")
     print(f"Dataset: {args.dataset}")
     print(f"Architecture: {args.arch}")
+    print(f"Wandb run: {run_name}")
     print(f"{'='*60}\n")
     
     # ========== 1. Load Concepts ==========
@@ -587,12 +674,16 @@ def main(args):
     print(f"✓ Total samples: {len(train_loader.dataset)}\n")
     
     # ========== 5. Extract Features ==========
-    backbone_features, labels = extract_features(encoder, train_loader, device)
+    # backbone_features, labels = extract_features(encoder, train_loader, device)
     
     # ========== 6. Compute CLIP Embeddings ==========
-    clip_image_features, clip_text_features, clip_matrix = compute_clip_features(
-        clip_model, train_loader, concepts, device, dataset_name=args.dataset
-    )
+    # clip_image_features, clip_text_features, clip_matrix = compute_clip_features(
+    #     clip_model, train_loader, concepts, device, dataset_name=args.dataset
+    # )
+
+    #Fixed step 5 and 6
+    backbone_features, labels, clip_image_features, clip_text_features, clip_matrix = extract_all_features(
+    encoder, clip_model, train_loader, concepts, device, dataset_name=args.dataset)
 
     # ========== 7. Create Train/Val Split (80/20) ==========
     # Following Label-Free CBM: use separate validation set for early stopping
@@ -672,6 +763,26 @@ def main(args):
     print(f"  - Checkpoint: {save_path}")
     print(f"\n{'='*60}\n")
 
+    # ========== Log Final Summary to Wandb ==========
+    # Compute similarity statistics
+    sim_tensor = torch.tensor(similarities)
+    wandb.log({
+        "summary/input_concepts": len(concepts),
+        "summary/filtered_concepts": len(good_concepts),
+        "summary/retention_rate": len(good_concepts) / len(concepts),
+        "summary/feature_dimension": feat_dim,
+        "summary/total_iterations": len(train_losses),
+        "summary/similarity_mean": sim_tensor.mean().item(),
+        "summary/similarity_max": sim_tensor.max().item(),
+        "summary/similarity_min": sim_tensor.min().item(),
+    })
+
+    # Log similarity histogram
+    wandb.log({"similarity_distribution": wandb.Histogram(similarities)})
+
+    # Finish wandb run
+    wandb.finish()
+
 
 if __name__ == "__main__":
     parser = ArgumentParser()
@@ -697,8 +808,10 @@ if __name__ == "__main__":
     # Training
     parser.add_argument("--n_iters", default=2000, type=int,
                         help="Number of training iterations")
-    parser.add_argument("--batch_size", default=512, type=int,
-                        help="Batch size for training")
+    parser.add_argument("--batch_size", default=256, type=int,
+                        help="Batch size for feature extraction (dataloader)")
+    parser.add_argument("--proj_batch_size", default=50000, type=int,
+                        help="Batch size for projection layer training (in-memory)")
     parser.add_argument("--learning_rate", default=1e-3, type=float,
                         help="Learning rate")
     parser.add_argument("--clip_cutoff", default=0.25, type=float,
@@ -729,7 +842,13 @@ if __name__ == "__main__":
                         type=str, help="Comment for checkpoint naming")
     parser.add_argument("--seed", default=42, type=int,
                         help="Random seed")
-    
+
+    # Wandb logging (matching Stage 1 and Stage 3)
+    parser.add_argument("--log_dir", default="logs", type=str, help="log directory")
+    parser.add_argument("--project", default="UNO", type=str, help="wandb project")
+    parser.add_argument("--entity", default="ifrat-mitul-university-of-south-dakota", type=str, help="wandb entity")
+    parser.add_argument("--offline", default=False, action="store_true", help="disable wandb")
+
     args = parser.parse_args()
     
     # Set random seed

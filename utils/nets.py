@@ -93,7 +93,7 @@ class MultiHeadResNet(nn.Module):
         super().__init__()
 
         # backbone
-        self.encoder = models.__dict__[arch]()
+        self.encoder = models.__dict__[arch](weights='IMAGENET1K_V1')
         self.feat_dim = self.encoder.fc.weight.shape[1]
         self.encoder.fc = nn.Identity()
 
@@ -138,12 +138,15 @@ class MultiHeadResNet(nn.Module):
 
     @torch.no_grad()
     def _reinit_all_layers(self):
-        for m in self.modules():
-            if isinstance(m, nn.Conv2d):
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-            elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
-                nn.init.constant_(m.weight, 1)
-                nn.init.constant_(m.bias, 0)
+        # for m in self.modules():
+        #     if isinstance(m, nn.Conv2d):
+        #         nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+        #     elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
+        #         nn.init.constant_(m.weight, 1)
+        #         nn.init.constant_(m.bias, 0)
+        # Only reinitialize conv1 since we modified its kernel size (7x7 → 3x3)
+        # Keep all other ImageNet pretrained weights for semantic features
+        nn.init.kaiming_normal_(self.encoder.conv1.weight, mode="fan_out", nonlinearity="relu")
 
     @torch.no_grad()
     def normalize_prototypes(self):

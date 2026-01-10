@@ -103,7 +103,7 @@ class Discoverer(pl.LightningModule):
             overcluster_factor=self.hparams.overcluster_factor,
             num_heads=self.hparams.num_heads,
             num_hidden_layers=self.hparams.num_hidden_layers,
-            num_concepts=self.num_concepts,  # ⭐ NEW: Pass num_concepts
+            num_concepts=self.num_concepts,  #CB-NCD: set num_concepts
         )
 
         # Load pretrained encoder (and labeled head only if not using concepts)
@@ -354,7 +354,14 @@ class Discoverer(pl.LightningModule):
                 # Extract features
                 feats = self.model.encoder(views[0][~mask_lab])
                 # Get concept activations
-                concepts = self.model.concept_layer(F.normalize(feats))
+                # concepts = self.model.concept_layer(F.normalize(feats))
+
+                # Get concept activations - MUST match forward_heads() exactly!
+                concepts_raw = self.model.concept_layer(feats) 
+                
+                # Apply output normalization (Label-Free CBM style)
+                concepts = (concepts_raw - self.model.proj_mean) / self.model.proj_std  
+            
             
             # Get cluster assignments for unlabeled samples (averaged over heads)
             cluster_probs = F.softmax(

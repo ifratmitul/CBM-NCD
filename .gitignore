@@ -13,7 +13,8 @@ saved_models/
 .claude
 /snippets-of-label-free-paper-code
 evaluate_cbm.ipynb
-
+/checkpoints
+/visualizations
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

@@ -53,6 +53,8 @@ parser.add_argument("--num_small_crops", default=2, type=int, help="number of sm
 #CB-NCD arguments
 parser.add_argument("--concept_checkpoint", type=str, default=None,
                     help="Path to trained concept layer checkpoint (for CB-NCD)")
+parser.add_argument("--concept_lr", default=0.04, type=float,
+                    help="Learning rate for concept layer W_c (typically 10x lower than base_lr)")
 parser.add_argument("--lambda_sparse", default=0.0, type=float,
                     help="Weight for concept sparsity loss (encourage few concepts per cluster)")
 parser.add_argument("--lambda_intra", default=0.0, type=float,
@@ -133,13 +135,14 @@ class Discoverer(pl.LightningModule):
                 # Fallback: identity transform (mean=0, std=1)
                 print(f"⚠ Using identity normalization (no proj_mean/proj_std in checkpoint)")
 
-            # Optionally freeze concept layer (recommended for stability)
-            # Uncomment to freeze:
+            # Concept layer is now TRAINABLE with separate learning rate
+            # This allows W_c to adapt to novel class discovery
             for param in self.model.concept_layer.parameters():
-                param.requires_grad = False
+                param.requires_grad = True
 
             print(f"✓ Concept layer weights loaded")
-            print(f"✓ Concept layer trainable: {self.model.concept_layer.weight.requires_grad}\n")
+            print(f"✓ Concept layer trainable: {self.model.concept_layer.weight.requires_grad}")
+            print(f"✓ Concept layer LR: {self.hparams.concept_lr}\n")
 
         # Sinkorn-Knopp
         self.sk = SinkhornKnopp(
@@ -166,9 +169,33 @@ class Discoverer(pl.LightningModule):
         self.register_buffer("loss_per_head", torch.zeros(self.hparams.num_heads))
 
     def configure_optimizers(self):
+        # Separate parameter groups for concept layer vs rest of model
+        if self.use_concepts:
+            # Get concept layer parameters
+            concept_params = list(self.model.concept_layer.parameters())
+            concept_param_ids = set(id(p) for p in concept_params)
+
+            # Get all other parameters (exclude concept layer)
+            other_params = [p for p in self.model.parameters()
+                          if id(p) not in concept_param_ids]
+
+            # Create parameter groups with different learning rates
+            param_groups = [
+                {'params': other_params, 'lr': self.hparams.base_lr},
+                {'params': concept_params, 'lr': self.hparams.concept_lr},
+            ]
+
+            print(f"\n{'='*60}")
+            print(f"Optimizer Configuration:")
+            print(f"  - Other params LR: {self.hparams.base_lr}")
+            print(f"  - Concept layer LR: {self.hparams.concept_lr}")
+            print(f"{'='*60}\n")
+        else:
+            # Standard UNO: single learning rate for all parameters
+            param_groups = [{'params': self.model.parameters(), 'lr': self.hparams.base_lr}]
+
         optimizer = torch.optim.SGD(
-            self.model.parameters(),
-            lr=self.hparams.base_lr,
+            param_groups,
             momentum=self.hparams.momentum_opt,
             weight_decay=self.hparams.weight_decay_opt,
         )
@@ -192,29 +219,76 @@ class Discoverer(pl.LightningModule):
                 loss += self.cross_entropy_loss(logits[other_view], targets[view])
         return loss / (self.hparams.num_large_crops * (self.hparams.num_crops - 1))
 
-    # Concept sparsity loss
-    # def concept_sparsity_loss(self, concept_activations, cluster_assignments):
-    #     """
-    #     Encourage sparse concept usage per cluster.
-        
-    #     Args:
-    #         concept_activations: [batch, num_concepts] concept values
-    #         cluster_assignments: [batch, num_clusters] soft cluster assignments
-        
-    #     Returns:
-    #         loss: Scalar sparsity loss
-    #     """
-    #     # Compute average concept activation per cluster
-    #     # cluster_concepts: [num_clusters, num_concepts]
-    #     cluster_concepts = torch.matmul(
-    #         cluster_assignments.T, concept_activations
-    #     ) / (cluster_assignments.sum(dim=0, keepdim=True).T + 1e-8)
-        
-    #     # L1 penalty on cluster-concept matrix to encourage sparsity
-    #     loss = torch.abs(cluster_concepts).mean()
-        
-    #     return loss
 
+    def _analyze_cluster_concepts(self):
+        """Analyze which concepts define each discovered cluster."""
+        print(f"\n{'='*60}")
+        print(f"CLUSTER-CONCEPT ANALYSIS (Epoch {self.current_epoch})")
+        print(f"{'='*60}\n")
+        
+        # Get a batch from validation set
+        val_loader = self.trainer.datamodule.val_dataloader()[1]  # unlabeled val
+        
+        all_concepts = []
+        all_preds = []
+        all_labels = []
+        
+        self.model.eval()
+        with torch.no_grad():
+            for batch_idx, (images, labels) in enumerate(val_loader):
+                if batch_idx >= 10:  # Limit to 10 batches for speed
+                    break
+                    
+                images = images.to(self.device)
+                
+                # Get concepts
+                feats = self.model.encoder(images)
+                concepts_raw = self.model.concept_layer(feats)
+                concepts = (concepts_raw - self.model.proj_mean) / self.model.proj_std
+                
+                # Get predictions (best head)
+                outputs = self.model(images)
+                best_head = torch.argmin(self.loss_per_head)
+                preds = outputs["logits_unlab"][best_head].argmax(dim=-1)
+                
+                all_concepts.append(concepts.cpu())
+                all_preds.append(preds.cpu())
+                all_labels.append(labels)
+        
+        all_concepts = torch.cat(all_concepts, dim=0)
+        all_preds = torch.cat(all_preds, dim=0)
+        all_labels = torch.cat(all_labels, dim=0)
+        
+        # Analyze each discovered cluster
+        num_clusters = self.hparams.num_unlabeled_classes
+        
+        for cluster_id in range(num_clusters):
+            cluster_mask = all_preds == cluster_id
+            if cluster_mask.sum() < 5:
+                continue
+                
+            cluster_concepts = all_concepts[cluster_mask]
+            cluster_labels = all_labels[cluster_mask]
+            
+            # Mean concept activation for this cluster
+            mean_concepts = cluster_concepts.mean(dim=0)
+            top3_idx = torch.topk(mean_concepts, k=3).indices
+            
+            # What ground-truth classes are in this cluster?
+            unique_labels, counts = torch.unique(cluster_labels, return_counts=True)
+            dominant_label = unique_labels[counts.argmax()].item()
+            purity = counts.max().item() / cluster_mask.sum().item()
+            
+            print(f"Cluster {cluster_id}: {cluster_mask.sum().item()} samples, purity={purity:.2f}")
+            print(f"  Dominant class: {dominant_label}")
+            print(f"  Top concepts:")
+            for idx in top3_idx:
+                print(f"    - {self.concepts[idx]}: {mean_concepts[idx].item():.3f}")
+            print()
+        
+        print(f"{'='*60}\n")
+
+    # Concept sparsity loss
     def concept_sparsity_loss(self, concept_activations, cluster_assignments, alpha=0.5):
         """
         Encourage sparse concept usage per cluster.
@@ -307,6 +381,61 @@ class Discoverer(pl.LightningModule):
         # forward
         outputs = self.model(views)
 
+            # ========== DEBUG: Log concept statistics every 10 epochs ==========
+        if self.use_concepts and self.current_epoch % 10 == 0 and self.global_step % 100 == 0:
+            with torch.no_grad():
+                feats = self.model.encoder(views[0])
+                concepts_raw = self.model.concept_layer(feats)
+                concepts = (concepts_raw - self.model.proj_mean) / self.model.proj_std
+                
+                # 1. Overall concept activation statistics
+                print(f"\n{'='*60}")
+                print(f"DEBUG: Epoch {self.current_epoch}, Step {self.global_step}")
+                print(f"{'='*60}")
+                print(f"Concept activations (normalized):")
+                print(f"  Mean: {concepts.mean().item():.4f}")
+                print(f"  Std:  {concepts.std().item():.4f}")
+                print(f"  Min:  {concepts.min().item():.4f}")
+                print(f"  Max:  {concepts.max().item():.4f}")
+                
+                # 2. Per-concept activation (which concepts are most active?)
+                concept_means = concepts.mean(dim=0)  # [num_concepts]
+                top5_idx = torch.topk(concept_means, k=5).indices
+                bot5_idx = torch.topk(concept_means, k=5, largest=False).indices
+                
+                print(f"\nTop 5 most active concepts:")
+                for idx in top5_idx:
+                    print(f"  {self.concepts[idx]}: {concept_means[idx].item():.4f}")
+                
+                print(f"\nBottom 5 least active concepts:")
+                for idx in bot5_idx:
+                    print(f"  {self.concepts[idx]}: {concept_means[idx].item():.4f}")
+                
+                # 3. Concept discrimination: variance across samples (higher = more discriminative)
+                concept_vars = concepts.var(dim=0)  # [num_concepts]
+                top5_var_idx = torch.topk(concept_vars, k=5).indices
+                
+                print(f"\nTop 5 most discriminative concepts (highest variance):")
+                for idx in top5_var_idx:
+                    print(f"  {self.concepts[idx]}: var={concept_vars[idx].item():.4f}")
+                
+                # 4. Labeled vs Unlabeled concept differences
+                concepts_lab = concepts[mask_lab]
+                concepts_unlab = concepts[~mask_lab]
+                
+                print(f"\nLabeled vs Unlabeled concept stats:")
+                print(f"  Labeled   - Mean: {concepts_lab.mean().item():.4f}, Std: {concepts_lab.std().item():.4f}")
+                print(f"  Unlabeled - Mean: {concepts_unlab.mean().item():.4f}, Std: {concepts_unlab.std().item():.4f}")
+                
+                # 5. Concept sparsity check (how many concepts are "active" per sample?)
+                active_threshold = 0.5  # Consider concept "active" if > 0.5
+                num_active_per_sample = (concepts > active_threshold).float().sum(dim=1)
+                print(f"\nConcept sparsity (threshold={active_threshold}):")
+                print(f"  Avg active concepts per sample: {num_active_per_sample.mean().item():.1f} / {concepts.shape[1]}")
+                print(f"  Min: {num_active_per_sample.min().item():.0f}, Max: {num_active_per_sample.max().item():.0f}")
+                
+                print(f"{'='*60}\n")
+
         # gather outputs
         outputs["logits_lab"] = (
             outputs["logits_lab"].unsqueeze(1).expand(-1, self.hparams.num_heads, -1, -1)
@@ -393,9 +522,24 @@ class Discoverer(pl.LightningModule):
             "loss_overcluster": loss_overcluster.mean(),
             "lr": self.trainer.optimizers[0].param_groups[0]["lr"],
         }
+        # Add concept layer LR if using concepts
+        if self.use_concepts:
+            results["lr_concept"] = self.trainer.optimizers[0].param_groups[1]["lr"]
 
         self.log_dict(results, on_step=False, on_epoch=True, sync_dist=True)
         return loss
+    
+    def on_after_backward(self):
+        """Check if gradients are flowing through concept layer."""
+        if self.use_concepts and self.global_step % 500 == 0:
+            if self.model.concept_layer.weight.grad is not None:
+                grad_norm = self.model.concept_layer.weight.grad.norm().item()
+                print(f"Step {self.global_step}: Concept layer grad norm = {grad_norm:.6f}")
+                
+                # Log to wandb
+                self.log("debug/concept_grad_norm", grad_norm)
+            else:
+                print(f"Step {self.global_step}: Concept layer grad is None (frozen)")
 
     def validation_step(self, batch, batch_idx, dl_idx):
         images, labels = batch
@@ -425,9 +569,71 @@ class Discoverer(pl.LightningModule):
         self.metrics[dl_idx].update(preds, labels)
         self.metrics_inc[dl_idx].update(preds_inc, labels)
 
+    def save_finetuned_concept_layer(self, suffix="finetuned"):
+        """
+        Save the fine-tuned concept layer W_c as a SEPARATE checkpoint.
+        This is independent from the Stage 2 checkpoint and can be used
+        for inference or further analysis.
+        """
+        if not self.use_concepts:
+            print("No concept layer to save (not using CB-NCD mode)")
+            return
+
+        import os
+        checkpoint_dir = "checkpoints"
+        os.makedirs(checkpoint_dir, exist_ok=True)
+
+        # Create filename
+        filename = f"concept_layer_finetuned-{self.hparams.arch}-{self.hparams.dataset}-{self.hparams.comment}-{suffix}.pth"
+        save_path = os.path.join(checkpoint_dir, filename)
+
+        # Build checkpoint with fine-tuned weights
+        checkpoint = {
+            # Fine-tuned weights from discovery training
+            'W_c': self.model.concept_layer.weight.data.cpu().clone(),
+            # Concept metadata
+            'concepts': self.concepts,
+            'num_concepts': self.num_concepts,
+            # Normalization parameters
+            'proj_mean': self.model.proj_mean.cpu().clone(),
+            'proj_std': self.model.proj_std.cpu().clone(),
+            # Training info
+            'epoch': self.current_epoch,
+            'dataset': self.hparams.dataset,
+            'arch': self.hparams.arch,
+            'concept_lr': self.hparams.concept_lr,
+            'base_lr': self.hparams.base_lr,
+            # Note that this is fine-tuned
+            'is_finetuned': True        
+            }
+
+        torch.save(checkpoint, save_path)
+
+        print(f"\n{'='*60}")
+        print(f"SAVED FINE-TUNED CONCEPT LAYER")
+        print(f"{'='*60}")
+        print(f"  Path: {save_path}")
+        print(f"  Epoch: {self.current_epoch}")
+        print(f"  Num concepts: {self.num_concepts}")
+        print(f"  W_c shape: {checkpoint['W_c'].shape}")
+        print(f"  Original checkpoint: {self.hparams.concept_checkpoint}")
+        print(f"{'='*60}\n")
+
+        return save_path
+
     def validation_epoch_end(self, _):
         results = [m.compute() for m in self.metrics]
         results_inc = [m.compute() for m in self.metrics_inc]
+
+        # ========== DEBUG: Cluster-Concept Association Analysis ==========
+        if self.use_concepts and self.current_epoch % 20 == 0:
+            self._analyze_cluster_concepts()
+
+        # ========== Save fine-tuned concept layer periodically ==========
+        # Save every 50 epochs and at epoch 100, 150, 199 (final)
+        if self.use_concepts and (self.current_epoch % 50 == 0 or self.current_epoch in [100, 150, 199]):
+            self.save_finetuned_concept_layer(suffix=f"epoch{self.current_epoch}")
+
         # log metrics
         for dl_idx, (result, result_inc) in enumerate(zip(results, results_inc)):
             prefix = self.trainer.datamodule.dataloader_mapping[dl_idx]

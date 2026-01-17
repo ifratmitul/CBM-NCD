@@ -629,10 +629,10 @@ class Discoverer(pl.LightningModule):
         if self.use_concepts and self.current_epoch % 20 == 0:
             self._analyze_cluster_concepts()
 
-        # ========== Save fine-tuned concept layer periodically ==========
-        # Save every 50 epochs and at epoch 100, 150, 199 (final)
-        if self.use_concepts and (self.current_epoch % 50 == 0 or self.current_epoch in [100, 150, 199]):
-            self.save_finetuned_concept_layer(suffix=f"epoch{self.current_epoch}")
+        # ========== Save fine-tuned concept layer at the end of training ==========
+        # Only save at the final epoch (max_epochs - 1)
+        if self.use_concepts and self.current_epoch == self.hparams.max_epochs - 1:
+            self.save_finetuned_concept_layer(suffix="final")
 
         # log metrics
         for dl_idx, (result, result_inc) in enumerate(zip(results, results_inc)):

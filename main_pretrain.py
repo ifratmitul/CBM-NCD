@@ -37,6 +37,7 @@ parser.add_argument("--offline", default=False, action="store_true", help="disab
 parser.add_argument("--num_labeled_classes", default=80, type=int, help="number of labeled classes")
 parser.add_argument("--num_unlabeled_classes", default=20, type=int, help="number of unlab classes")
 parser.add_argument("--pretrained", type=str, default=None, help="pretrained checkpoint path")
+parser.add_argument("--no_pretrained_weights", default=False, action="store_true", help="disable ImageNet pretrained weights (use for ImageNet dataset)")
 
 
 class Pretrainer(pl.LightningModule):
@@ -51,6 +52,7 @@ class Pretrainer(pl.LightningModule):
             num_labeled=self.hparams.num_labeled_classes,
             num_unlabeled=self.hparams.num_unlabeled_classes,
             num_heads=None,
+            pretrained=not self.hparams.no_pretrained_weights,
         )
 
         if self.hparams.pretrained is not None:

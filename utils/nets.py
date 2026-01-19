@@ -89,11 +89,13 @@ class MultiHeadResNet(nn.Module):
         num_heads=5,
         num_hidden_layers=1,
         num_concepts=None,  #None means no concept bottleneck (Stage 1)
+        pretrained=True,  # Use ImageNet pretrained weights (set False for ImageNet dataset)
     ):
         super().__init__()
 
-        # backbone
-        self.encoder = models.__dict__[arch](weights='IMAGENET1K_V1')
+        # backbone - use pretrained weights unless training on ImageNet itself
+        weights = 'IMAGENET1K_V1' if pretrained else None
+        self.encoder = models.__dict__[arch](weights=weights)
         self.feat_dim = self.encoder.fc.weight.shape[1]
         self.encoder.fc = nn.Identity()
 

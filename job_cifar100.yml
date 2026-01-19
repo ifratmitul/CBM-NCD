@@ -60,9 +60,9 @@ spec:
             # ============================================================
 
             DATASET="CIFAR100"
-            NUM_LABELED=80
-            NUM_UNLABELED=20
-            COMMENT="cifar100_80_20"
+            NUM_LABELED=50
+            NUM_UNLABELED=50
+            COMMENT="cifar100_50_50"
             ARCH="resnet18"
 
             echo ""

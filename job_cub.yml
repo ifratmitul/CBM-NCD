@@ -64,7 +64,7 @@ spec:
             NUM_LABELED=170
             NUM_UNLABELED=30
             COMMENT="cub_170_30"
-            ARCH="resnet50"
+            ARCH="resnet18"
             DATA_DIR="datasets/CUB_200_2011"
 
             echo ""

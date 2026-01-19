@@ -59,6 +59,8 @@ parser.add_argument("--lambda_sparse", default=0.0, type=float,
                     help="Weight for concept sparsity loss (encourage few concepts per cluster)")
 parser.add_argument("--lambda_intra", default=0.0, type=float,
                     help="Weight for intra-cluster concept consistency loss")
+parser.add_argument("--no_pretrained_weights", default=False, action="store_true",
+                    help="disable ImageNet pretrained weights (use for ImageNet dataset)")
 
 
 class Discoverer(pl.LightningModule):
@@ -106,6 +108,7 @@ class Discoverer(pl.LightningModule):
             num_heads=self.hparams.num_heads,
             num_hidden_layers=self.hparams.num_hidden_layers,
             num_concepts=self.num_concepts,  #CB-NCD: set num_concepts
+            pretrained=not self.hparams.no_pretrained_weights,
         )
 
         # Load pretrained encoder (and labeled head only if not using concepts)

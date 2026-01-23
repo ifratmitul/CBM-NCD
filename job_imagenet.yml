@@ -99,13 +99,14 @@ spec:
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --no_pretrained_weights \
-                    --gpus 4 \
-                    --accelerator ddp \
+                    --devices 4 \
+                    --accelerator gpu \
+                    --strategy ddp \
                     --precision 16 \
-                    --max_epochs 300 \
-                    --batch_size 512 \
+                    --max_epochs 200 \
+                    --batch_size 1024 \
                     --arch $ARCH \
-                    --base_lr 0.1 \
+                    --base_lr 0.2 \
                     --min_lr 0.001 \
                     --momentum_opt 0.9 \
                     --weight_decay_opt 1.0e-4 \
@@ -115,6 +116,7 @@ spec:
                     --data_dir "$DATA_DIR" \
                     --checkpoint_dir checkpoints \
                     --log_dir logs \
+                    --num_workers 10 \
                     --project CB-NCD \
                     --entity ifrat-ikhtear-university-of-south-dakota
 
@@ -165,7 +167,7 @@ spec:
                     --comment "$COMMENT" \
                     --data_dir "$DATA_DIR" \
                     --checkpoint_dir checkpoints \
-                    --num_workers 8 \
+                    --num_workers 10 \
                     --log_dir logs \
                     --project CB-NCD \
                     --entity ifrat-ikhtear-university-of-south-dakota
@@ -217,14 +219,15 @@ spec:
                     --no_pretrained_weights \
                     --lambda_sparse 0.0 \
                     --lambda_intra 0.0 \
-                    --gpus 4 \
-                    --accelerator ddp \
+                    --devices 4 \
+                    --accelerator gpu \
+                    --strategy ddp \
                     --precision 16 \
-                    --max_epochs 300 \
-                    --batch_size 512 \
+                    --max_epochs 200 \
+                    --batch_size 1024 \
                     --arch $ARCH \
-                    --base_lr 0.1 \
-                    --concept_lr 0.01 \
+                    --base_lr 0.2 \
+                    --concept_lr 0.02 \
                     --min_lr 0.001 \
                     --momentum_opt 0.9 \
                     --weight_decay_opt 1.5e-4 \
@@ -242,7 +245,7 @@ spec:
                     --log_dir logs \
                     --project CB-NCD \
                     --entity ifrat-ikhtear-university-of-south-dakota \
-                    --num_workers 8
+                    --num_workers 10 
 
                 echo ""
                 echo "CB-NCD Discovery phase completed!"
@@ -322,13 +325,13 @@ spec:
           mountPath: /dev/shm
         resources:
           requests:
-            memory: "16Gi"
+            memory: "128Gi"
             cpu: "4"
-            nvidia.com/rtxa6000: 4
+            nvidia.com/a100: 4
           limits:
-            memory: "32Gi"
+            memory: "160Gi"
             cpu: "6"
-            nvidia.com/rtxa6000: 4
+            nvidia.com/a100: 4
         env:
         - name: WANDB_API_KEY
           value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"
@@ -339,6 +342,6 @@ spec:
       - name: dshm
         emptyDir:
           medium: Memory
-          sizeLimit: "16Gi"
+          sizeLimit: "32Gi"
       restartPolicy: Never
   backoffLimit: 0

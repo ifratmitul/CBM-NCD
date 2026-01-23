@@ -60,9 +60,9 @@ spec:
             # ============================================================
 
             DATASET="CIFAR100"
-            NUM_LABELED=50
-            NUM_UNLABELED=50
-            COMMENT="cifar100_50_50"
+            NUM_LABELED=80
+            NUM_UNLABELED=20
+            COMMENT="cifar100_80_20"
             ARCH="resnet18"
 
             echo ""
@@ -96,6 +96,7 @@ spec:
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --gpus 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 200 \
                     --batch_size 512 \
@@ -207,9 +208,10 @@ spec:
                     --concept_checkpoint "$CONCEPT_CHECKPOINT" \
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
-                    --lambda_sparse 0.01 \
-                    --lambda_intra 0.01 \
+                    --lambda_sparse 0.0 \
+                    --lambda_intra 0.0 \
                     --gpus 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 250 \
                     --batch_size 512 \

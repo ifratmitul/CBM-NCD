@@ -64,7 +64,7 @@ spec:
             NUM_LABELED=170
             NUM_UNLABELED=30
             COMMENT="cub_170_30"
-            ARCH="resnet18"
+            ARCH="resnet50"
             DATA_DIR="datasets/CUB_200_2011"
 
             echo ""
@@ -98,7 +98,8 @@ spec:
                     --dataset $DATASET \
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
-                    --gpus 1 \
+                    --devices 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 300 \
                     --batch_size 512 \
@@ -132,7 +133,7 @@ spec:
             # Using CUB's expert-annotated 312 attribute concepts
             # ============================================================
 
-            CONCEPT_SET="concept-data/concept_sets/cub_combined-v1.txt"
+            CONCEPT_SET="concept-data/concept_sets/cub_filtered.txt"
             CONCEPT_CHECKPOINT="checkpoints/concept_layer-${ARCH}-${DATASET}-${COMMENT}.pth"
 
             if [ ! -f "$CONCEPT_CHECKPOINT" ]; then
@@ -212,7 +213,8 @@ spec:
                     --num_unlabeled_classes $NUM_UNLABELED \
                     --lambda_sparse 0.0 \
                     --lambda_intra 0.0 \
-                    --gpus 1 \
+                    --devices 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 300 \
                     --batch_size 256 \
@@ -225,9 +227,9 @@ spec:
                     --warmup_epochs 20 \
                     --proj_dim 256 \
                     --hidden_dim 2048 \
-                    --overcluster_factor 5 \
+                    --overcluster_factor 7 \
                     --num_heads 4 \
-                    --num_hidden_layers 2 \
+                    --num_hidden_layers 3 \
                     --num_iters_sk 5 \
                     --epsilon_sk 0.05 \
                     --temperature 0.1 \
@@ -317,12 +319,12 @@ spec:
         resources:
           requests:
             memory: "32Gi"
-            cpu: "8"
-            nvidia.com/a100: 1
+            cpu: "4"
+            nvidia.com/a100-sxm4: 1
           limits:
             memory: "64Gi"
-            cpu: "16"
-            nvidia.com/a100: 1
+            cpu: "6"
+            nvidia.com/a100-sxm4: 1
         env:
         - name: WANDB_API_KEY
           value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"

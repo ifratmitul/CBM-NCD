@@ -1,10 +1,11 @@
 #discover.py
 import torch
+torch.set_float32_matmul_precision('high')
 import torch.nn as nn
 import torch.nn.functional as F
 import pytorch_lightning as pl
 from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
-from pytorch_lightning.metrics import Accuracy
+from torchmetrics import Accuracy
 
 from utils.data import get_datamodule
 from utils.nets import MultiHeadResNet
@@ -157,14 +158,14 @@ class Discoverer(pl.LightningModule):
             [
                 ClusterMetrics(self.hparams.num_heads),
                 ClusterMetrics(self.hparams.num_heads),
-                Accuracy(),
+                Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes),
             ]
         )
         self.metrics_inc = torch.nn.ModuleList(
             [
                 ClusterMetrics(self.hparams.num_heads),
                 ClusterMetrics(self.hparams.num_heads),
-                Accuracy(),
+                Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes + self.hparams.num_unlabeled_classes),
             ]
         )
 
@@ -361,7 +362,7 @@ class Discoverer(pl.LightningModule):
     def forward(self, x):
         return self.model(x)
 
-    def on_epoch_start(self):
+    def on_train_epoch_start(self):
         self.loss_per_head = torch.zeros_like(self.loss_per_head)
 
     def unpack_batch(self, batch):
@@ -540,7 +541,7 @@ class Discoverer(pl.LightningModule):
                 print(f"Step {self.global_step}: Concept layer grad norm = {grad_norm:.6f}")
                 
                 # Log to wandb
-                self.log("debug/concept_grad_norm", grad_norm)
+                self.log("debug/concept_grad_norm", grad_norm, sync_dist=True)
             else:
                 print(f"Step {self.global_step}: Concept layer grad is None (frozen)")
 
@@ -624,7 +625,7 @@ class Discoverer(pl.LightningModule):
 
         return save_path
 
-    def validation_epoch_end(self, _):
+    def on_validation_epoch_end(self):
         results = [m.compute() for m in self.metrics]
         results_inc = [m.compute() for m in self.metrics_inc]
 
@@ -654,8 +655,8 @@ class Discoverer(pl.LightningModule):
                     self.log(name_inc + "/avg", avg_inc, sync_dist=True)
                     self.log(name_inc + "/best", best_inc, sync_dist=True)
             else:
-                self.log(prefix + "/acc", result)
-                self.log(prefix_inc + "/acc", result_inc)
+                self.log(prefix + "/acc", result, sync_dist=True)
+                self.log(prefix_inc + "/acc", result_inc, sync_dist=True)
 
 
 def main(args):

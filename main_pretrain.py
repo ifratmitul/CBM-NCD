@@ -1,10 +1,11 @@
 #pretrain.py
 import torch
+torch.set_float32_matmul_precision('high')
 import torch.nn.functional as F
 import torchvision
 import pytorch_lightning as pl
 from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
-from pytorch_lightning.metrics import Accuracy
+from torchmetrics import Accuracy
 import os
 
 from utils.data import get_datamodule
@@ -60,7 +61,7 @@ class Pretrainer(pl.LightningModule):
             self.model.load_state_dict(state_dict, strict=False)
 
         # metrics
-        self.accuracy = Accuracy()
+        self.accuracy = Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes)
 
     def configure_optimizers(self):
         optimizer = torch.optim.SGD(
@@ -118,7 +119,7 @@ class Pretrainer(pl.LightningModule):
             "val/loss_supervised": loss_supervised,
             "val/acc": acc,
         }
-        self.log_dict(results, on_step=False, on_epoch=True)
+        self.log_dict(results, on_step=False, on_epoch=True, sync_dist=True)
         return results
 
 

@@ -1,10 +1,11 @@
 #pretrain.py
 import torch
+torch.set_float32_matmul_precision('high')
 import torch.nn.functional as F
 import torchvision
 import pytorch_lightning as pl
 from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
-from pytorch_lightning.metrics import Accuracy
+from torchmetrics import Accuracy
 import os
 
 from utils.data import get_datamodule
@@ -37,6 +38,7 @@ parser.add_argument("--offline", default=False, action="store_true", help="disab
 parser.add_argument("--num_labeled_classes", default=80, type=int, help="number of labeled classes")
 parser.add_argument("--num_unlabeled_classes", default=20, type=int, help="number of unlab classes")
 parser.add_argument("--pretrained", type=str, default=None, help="pretrained checkpoint path")
+parser.add_argument("--no_pretrained_weights", default=False, action="store_true", help="disable ImageNet pretrained weights (use for ImageNet dataset)")
 
 
 class Pretrainer(pl.LightningModule):
@@ -51,6 +53,7 @@ class Pretrainer(pl.LightningModule):
             num_labeled=self.hparams.num_labeled_classes,
             num_unlabeled=self.hparams.num_unlabeled_classes,
             num_heads=None,
+            pretrained=not self.hparams.no_pretrained_weights,
         )
 
         if self.hparams.pretrained is not None:
@@ -58,7 +61,7 @@ class Pretrainer(pl.LightningModule):
             self.model.load_state_dict(state_dict, strict=False)
 
         # metrics
-        self.accuracy = Accuracy()
+        self.accuracy = Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes)
 
     def configure_optimizers(self):
         optimizer = torch.optim.SGD(
@@ -116,7 +119,7 @@ class Pretrainer(pl.LightningModule):
             "val/loss_supervised": loss_supervised,
             "val/acc": acc,
         }
-        self.log_dict(results, on_step=False, on_epoch=True)
+        self.log_dict(results, on_step=False, on_epoch=True, sync_dist=True)
         return results
 
 

@@ -14,11 +14,15 @@ def get_datamodule(args, mode):
     if mode == "pretrain":
         if args.dataset == "ImageNet":
             return PretrainImageNetDataModule(args)
+        elif args.dataset == "CUB":
+            return PretrainCUBDataModule(args)
         else:
             return PretrainCIFARDataModule(args)
     elif mode == "discover":
         if args.dataset == "ImageNet":
             return DiscoverImageNetDataModule(args)
+        elif args.dataset == "CUB":
+            return DiscoverCUBDataModule(args)
         else:
             return DiscoverCIFARDataModule(args)
 
@@ -569,3 +573,218 @@ class PretrainImageNetDataModule(pl.LightningDataModule):
             pin_memory=True,
             drop_last=False,
         )
+
+
+# =============================================================================
+# CUB-200-2011 Dataset (200 bird species, 11,788 images)
+# =============================================================================
+
+class CUBDataset(torch.utils.data.Dataset):
+    """CUB-200-2011 Dataset wrapper using ImageFolder structure."""
+
+    def __init__(self, root, train=True, transform=None, target_transform=None):
+        """
+        Args:
+            root: Path to CUB_200_2011 folder containing 'images' subfolder
+            train: If True, use training split; else use test split
+            transform: Image transform
+            target_transform: Target transform
+        """
+        self.root = root
+        self.train = train
+        self.transform = transform
+        self.target_transform = target_transform
+
+        # Load image paths and labels
+        images_file = os.path.join(root, 'images.txt')
+        labels_file = os.path.join(root, 'image_class_labels.txt')
+        split_file = os.path.join(root, 'train_test_split.txt')
+
+        # Read all files
+        with open(images_file, 'r') as f:
+            id_to_path = {int(line.split()[0]): line.split()[1] for line in f}
+
+        with open(labels_file, 'r') as f:
+            id_to_label = {int(line.split()[0]): int(line.split()[1]) - 1 for line in f}  # 0-indexed
+
+        with open(split_file, 'r') as f:
+            id_to_split = {int(line.split()[0]): int(line.split()[1]) for line in f}
+
+        # Filter by train/test split
+        self.samples = []
+        self.targets = []
+
+        for img_id, path in id_to_path.items():
+            is_train = id_to_split[img_id] == 1
+            if is_train == self.train:
+                full_path = os.path.join(root, 'images', path)
+                label = id_to_label[img_id]
+                self.samples.append((full_path, label))
+                self.targets.append(label)
+
+        self.targets = np.array(self.targets)
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, index):
+        path, target = self.samples[index]
+
+        from PIL import Image
+        img = Image.open(path).convert('RGB')
+
+        if self.transform is not None:
+            img = self.transform(img)
+
+        if self.target_transform is not None:
+            target = self.target_transform(target)
+
+        return img, target
+
+
+class PretrainCUBDataModule(pl.LightningDataModule):
+    """CUB DataModule for Stage 1: Pretraining on labeled classes."""
+
+    def __init__(self, args):
+        super().__init__()
+        self.data_dir = args.data_dir  # Path to CUB_200_2011 folder
+        self.batch_size = args.batch_size
+        self.num_workers = args.num_workers
+        self.num_labeled_classes = args.num_labeled_classes
+        self.num_unlabeled_classes = args.num_unlabeled_classes
+        self.transform_train = get_transforms("unsupervised", "CUB")
+        self.transform_val = get_transforms("eval", "CUB")
+
+    def prepare_data(self):
+        # CUB dataset should already be downloaded and extracted
+        pass
+
+    def setup(self, stage=None):
+        labeled_classes = range(self.num_labeled_classes)
+
+        # train dataset
+        self.train_dataset = CUBDataset(
+            self.data_dir, train=True, transform=self.transform_train
+        )
+        train_indices_lab = np.where(
+            np.isin(self.train_dataset.targets, labeled_classes)
+        )[0]
+        self.train_dataset = torch.utils.data.Subset(self.train_dataset, train_indices_lab)
+
+        # val dataset
+        self.val_dataset = CUBDataset(
+            self.data_dir, train=False, transform=self.transform_val
+        )
+        val_indices_lab = np.where(
+            np.isin(self.val_dataset.targets, labeled_classes)
+        )[0]
+        self.val_dataset = torch.utils.data.Subset(self.val_dataset, val_indices_lab)
+
+    def train_dataloader(self):
+        return torch.utils.data.DataLoader(
+            self.train_dataset,
+            batch_size=self.batch_size,
+            shuffle=True,
+            num_workers=self.num_workers,
+            pin_memory=True,
+            drop_last=True,
+        )
+
+    def val_dataloader(self):
+        return torch.utils.data.DataLoader(
+            self.val_dataset,
+            batch_size=self.batch_size,
+            shuffle=False,
+            num_workers=self.num_workers,
+            pin_memory=True,
+            drop_last=False,
+        )
+
+
+class DiscoverCUBDataModule(pl.LightningDataModule):
+    """CUB DataModule for Stage 3: Novel Class Discovery."""
+
+    def __init__(self, args):
+        super().__init__()
+        self.data_dir = args.data_dir  # Path to CUB_200_2011 folder
+        self.batch_size = args.batch_size
+        self.num_workers = args.num_workers
+        self.num_labeled_classes = args.num_labeled_classes
+        self.num_unlabeled_classes = args.num_unlabeled_classes
+        self.transform_train = get_transforms(
+            "unsupervised",
+            "CUB",
+            multicrop=args.multicrop,
+            num_large_crops=args.num_large_crops,
+            num_small_crops=args.num_small_crops,
+        )
+        self.transform_val = get_transforms("eval", "CUB")
+
+    def prepare_data(self):
+        pass
+
+    def setup(self, stage=None):
+        labeled_classes = range(self.num_labeled_classes)
+        unlabeled_classes = range(
+            self.num_labeled_classes, self.num_labeled_classes + self.num_unlabeled_classes
+        )
+
+        # train dataset (all classes)
+        self.train_dataset = CUBDataset(
+            self.data_dir, train=True, transform=self.transform_train
+        )
+
+        # val datasets
+        val_dataset_train = CUBDataset(
+            self.data_dir, train=True, transform=self.transform_val
+        )
+        val_dataset_test = CUBDataset(
+            self.data_dir, train=False, transform=self.transform_val
+        )
+
+        # unlabeled classes, train set
+        val_indices_unlab_train = np.where(
+            np.isin(val_dataset_train.targets, unlabeled_classes)
+        )[0]
+        val_subset_unlab_train = torch.utils.data.Subset(val_dataset_train, val_indices_unlab_train)
+
+        # unlabeled classes, test set
+        val_indices_unlab_test = np.where(
+            np.isin(val_dataset_test.targets, unlabeled_classes)
+        )[0]
+        val_subset_unlab_test = torch.utils.data.Subset(val_dataset_test, val_indices_unlab_test)
+
+        # labeled classes, test set
+        val_indices_lab_test = np.where(
+            np.isin(val_dataset_test.targets, labeled_classes)
+        )[0]
+        val_subset_lab_test = torch.utils.data.Subset(val_dataset_test, val_indices_lab_test)
+
+        self.val_datasets = [val_subset_unlab_train, val_subset_unlab_test, val_subset_lab_test]
+
+    @property
+    def dataloader_mapping(self):
+        return {0: "unlab/train", 1: "unlab/test", 2: "lab/test"}
+
+    def train_dataloader(self):
+        return torch.utils.data.DataLoader(
+            self.train_dataset,
+            batch_size=self.batch_size,
+            shuffle=True,
+            num_workers=self.num_workers,
+            pin_memory=True,
+            drop_last=True,
+        )
+
+    def val_dataloader(self):
+        return [
+            torch.utils.data.DataLoader(
+                dataset,
+                batch_size=self.batch_size,
+                shuffle=False,
+                num_workers=self.num_workers,
+                pin_memory=True,
+                drop_last=False,
+            )
+            for dataset in self.val_datasets
+        ]

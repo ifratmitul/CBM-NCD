@@ -1,10 +1,11 @@
 #discover.py
 import torch
+torch.set_float32_matmul_precision('high')
 import torch.nn as nn
 import torch.nn.functional as F
 import pytorch_lightning as pl
 from utils.lr_scheduler import LinearWarmupCosineAnnealingLR
-from pytorch_lightning.metrics import Accuracy
+from torchmetrics import Accuracy
 
 from utils.data import get_datamodule
 from utils.nets import MultiHeadResNet
@@ -59,6 +60,8 @@ parser.add_argument("--lambda_sparse", default=0.0, type=float,
                     help="Weight for concept sparsity loss (encourage few concepts per cluster)")
 parser.add_argument("--lambda_intra", default=0.0, type=float,
                     help="Weight for intra-cluster concept consistency loss")
+parser.add_argument("--no_pretrained_weights", default=False, action="store_true",
+                    help="disable ImageNet pretrained weights (use for ImageNet dataset)")
 
 
 class Discoverer(pl.LightningModule):
@@ -106,6 +109,7 @@ class Discoverer(pl.LightningModule):
             num_heads=self.hparams.num_heads,
             num_hidden_layers=self.hparams.num_hidden_layers,
             num_concepts=self.num_concepts,  #CB-NCD: set num_concepts
+            pretrained=not self.hparams.no_pretrained_weights,
         )
 
         # Load pretrained encoder (and labeled head only if not using concepts)
@@ -154,14 +158,14 @@ class Discoverer(pl.LightningModule):
             [
                 ClusterMetrics(self.hparams.num_heads),
                 ClusterMetrics(self.hparams.num_heads),
-                Accuracy(),
+                Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes),
             ]
         )
         self.metrics_inc = torch.nn.ModuleList(
             [
                 ClusterMetrics(self.hparams.num_heads),
                 ClusterMetrics(self.hparams.num_heads),
-                Accuracy(),
+                Accuracy(task="multiclass", num_classes=self.hparams.num_labeled_classes + self.hparams.num_unlabeled_classes),
             ]
         )
 
@@ -358,7 +362,7 @@ class Discoverer(pl.LightningModule):
     def forward(self, x):
         return self.model(x)
 
-    def on_epoch_start(self):
+    def on_train_epoch_start(self):
         self.loss_per_head = torch.zeros_like(self.loss_per_head)
 
     def unpack_batch(self, batch):
@@ -537,7 +541,7 @@ class Discoverer(pl.LightningModule):
                 print(f"Step {self.global_step}: Concept layer grad norm = {grad_norm:.6f}")
                 
                 # Log to wandb
-                self.log("debug/concept_grad_norm", grad_norm)
+                self.log("debug/concept_grad_norm", grad_norm, sync_dist=True)
             else:
                 print(f"Step {self.global_step}: Concept layer grad is None (frozen)")
 
@@ -621,7 +625,7 @@ class Discoverer(pl.LightningModule):
 
         return save_path
 
-    def validation_epoch_end(self, _):
+    def on_validation_epoch_end(self):
         results = [m.compute() for m in self.metrics]
         results_inc = [m.compute() for m in self.metrics_inc]
 
@@ -629,10 +633,10 @@ class Discoverer(pl.LightningModule):
         if self.use_concepts and self.current_epoch % 20 == 0:
             self._analyze_cluster_concepts()
 
-        # ========== Save fine-tuned concept layer periodically ==========
-        # Save every 50 epochs and at epoch 100, 150, 199 (final)
-        if self.use_concepts and (self.current_epoch % 50 == 0 or self.current_epoch in [100, 150, 199]):
-            self.save_finetuned_concept_layer(suffix=f"epoch{self.current_epoch}")
+        # ========== Save fine-tuned concept layer at the end of training ==========
+        # Only save at the final epoch (max_epochs - 1)
+        if self.use_concepts and self.current_epoch == self.hparams.max_epochs - 1:
+            self.save_finetuned_concept_layer(suffix="final")
 
         # log metrics
         for dl_idx, (result, result_inc) in enumerate(zip(results, results_inc)):
@@ -651,8 +655,8 @@ class Discoverer(pl.LightningModule):
                     self.log(name_inc + "/avg", avg_inc, sync_dist=True)
                     self.log(name_inc + "/best", best_inc, sync_dist=True)
             else:
-                self.log(prefix + "/acc", result)
-                self.log(prefix_inc + "/acc", result_inc)
+                self.log(prefix + "/acc", result, sync_dist=True)
+                self.log(prefix_inc + "/acc", result_inc, sync_dist=True)
 
 
 def main(args):

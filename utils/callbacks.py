@@ -6,7 +6,7 @@ import os
 
 
 class PretrainCheckpointCallback(Callback):
-    def on_save_checkpoint(self, trainer, pl_module):
+    def on_save_checkpoint(self, trainer, pl_module, checkpoint):
         checkpoint_filename = (
             "-".join(
                 [

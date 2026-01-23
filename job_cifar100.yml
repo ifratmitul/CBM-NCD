@@ -95,7 +95,8 @@ spec:
                     --dataset $DATASET \
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
-                    --gpus 1 \
+                    --devices 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 200 \
                     --batch_size 512 \
@@ -207,9 +208,10 @@ spec:
                     --concept_checkpoint "$CONCEPT_CHECKPOINT" \
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
-                    --lambda_sparse 0.01 \
-                    --lambda_intra 0.01 \
-                    --gpus 1 \
+                    --lambda_sparse 0.001 \
+                    --lambda_intra 0.0001 \
+                    --devices 1 \
+                    --accelerator gpu \
                     --precision 16 \
                     --max_epochs 250 \
                     --batch_size 512 \

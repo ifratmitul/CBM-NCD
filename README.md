@@ -134,9 +134,10 @@ kubectl logs job/cb-ncd-cifar100 -n your-namespace
 
 --
 ## Cluster-Level Signatures
-
-  <img src="output/cluster_N2_profile_balanced.png" width="35%"/>
-  <img src="output/cluster_N4_profile_balanced.png" width="35%"/>
+<p align="center">
+  <img src="output/cluster_N2_profile_balanced.png" width="49%"/>
+  <img src="output/cluster_N4_profile_balanced.png" width="49%"/>
+</p>
 -- 
 ## Instance-Level Explanations
 

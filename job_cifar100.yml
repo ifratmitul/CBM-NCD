@@ -208,8 +208,8 @@ spec:
                     --concept_checkpoint "$CONCEPT_CHECKPOINT" \
                     --num_labeled_classes $NUM_LABELED \
                     --num_unlabeled_classes $NUM_UNLABELED \
-                    --lambda_sparse 0.001 \
-                    --lambda_intra 0.0001 \
+                    --lambda_sparse 0.0001 \
+                    --lambda_intra 0.005 \
                     --devices 1 \
                     --accelerator gpu \
                     --precision 16 \
@@ -315,12 +315,12 @@ spec:
         resources:
           requests:
             memory: "32Gi"
-            cpu: "8"
-            nvidia.com/gpu: 1
+            cpu: "4"
+            nvidia.com/rtxa6000: 1
           limits:
             memory: "64Gi"
-            cpu: "16"
-            nvidia.com/gpu: 1
+            cpu: "6"
+            nvidia.com/rtxa6000: 1
         env:
         - name: WANDB_API_KEY
           value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"

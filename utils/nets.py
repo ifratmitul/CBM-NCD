@@ -110,7 +110,7 @@ class MultiHeadResNet(nn.Module):
         if self.use_concepts:
             self.concept_layer = nn.Linear(self.feat_dim, num_concepts, bias=False)
             head_input_dim = num_concepts  # Heads take concepts as input
-            # Normalization parameters (Label-Free CBM style)
+            # Normalization parameters
             # These will be loaded from checkpoint, initialized to identity transform
             self.register_buffer('proj_mean', torch.zeros(num_concepts))
             self.register_buffer('proj_std', torch.ones(num_concepts))
@@ -162,7 +162,6 @@ class MultiHeadResNet(nn.Module):
         if self.use_concepts:
             # Project features to concept space
             concepts_raw = self.concept_layer(feats)
-            # Apply Label-Free CBM style normalization
             concepts = (concepts_raw - self.proj_mean) / self.proj_std
             head_input = concepts
         else:

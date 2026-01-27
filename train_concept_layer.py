@@ -1,13 +1,3 @@
-"""
-train_concept_layer.py
-
-Stage 2b: Train Concept Bottleneck Layer using CLIP Alignment
-This script trains the concept projection layer W_c that maps 
-UNO encoder features to interpretable concept space.
-
-Based on Label-Free CBM approach (Oikarinen et al., ICLR 2023)
-"""
-
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -20,11 +10,9 @@ from datetime import datetime
 
 import wandb
 
-# Import from Label-Free CBM
 from utils.similarity import cos_similarity_cubed_single
 import clip
 
-# Import from UNO
 from utils.data import get_datamodule
 from utils.nets import MultiHeadResNet
 
@@ -48,19 +36,8 @@ class ConceptProjection(nn.Module):
         return self.projection(features)
 
 
-def load_uno_encoder(checkpoint_path, arch, low_res):
-    """
-    Load pretrained encoder from Stage 1 checkpoint.
+def load_encoder(checkpoint_path, arch, low_res):
     
-    Args:
-        checkpoint_path: Path to UNO pretrained checkpoint
-        arch: Architecture name (e.g., 'resnet18')
-        low_res: Whether using CIFAR (low-res modification)
-    
-    Returns:
-        encoder: Pretrained encoder (eval mode, frozen)
-        feat_dim: Feature dimension of encoder output
-    """
     print(f"\n{'='*60}")
     print(f"Loading pretrained encoder from: {checkpoint_path}")
     print(f"{'='*60}\n")
@@ -122,9 +99,6 @@ def load_uno_encoder(checkpoint_path, arch, low_res):
 def extract_all_features(encoder, clip_model, dataloader, concepts, device, dataset_name="CIFAR10"):
     """
     Extract BOTH encoder and CLIP features in a SINGLE PASS to ensure alignment.
-    
-    CRITICAL: Iterating through a shuffled dataloader twice gives different orderings!
-    This function ensures backbone_features[i] and clip_matrix[i] are from the SAME image.
     """
     from torchvision import transforms
     
@@ -149,7 +123,7 @@ def extract_all_features(encoder, clip_model, dataloader, concepts, device, data
         data_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(device)
         data_std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).to(device)
     
-    # 1. Compute text features once (concepts don't need alignment)
+    # 1. Compute text features
     print("Computing text embeddings for concepts...")
     text_tokens = clip.tokenize([f"{c}" for c in concepts]).to(device)
     text_features = clip_model.encode_text(text_tokens)
@@ -163,7 +137,7 @@ def extract_all_features(encoder, clip_model, dataloader, concepts, device, data
     encoder.eval()
     clip_model.eval()
     
-    # 2. Single pass - extract BOTH features from SAME images
+    # Single pass - extract BOTH features from SAME images
     for images, labels in tqdm(dataloader, desc="Extracting aligned features"):
         if isinstance(images, list):
             images = images[0]
@@ -189,7 +163,7 @@ def extract_all_features(encoder, clip_model, dataloader, concepts, device, data
     clip_image_features = torch.cat(all_clip_image_features, dim=0).float()
     labels = torch.cat(all_labels, dim=0)
     
-    # 4. Compute CLIP matrix P = E_I(x) @ E_T(c)^T
+    # Compute CLIP matrix P = E_I(x) @ E_T(c)^T
     clip_matrix = clip_image_features @ text_features.T
     
     # Debug stats
@@ -265,7 +239,7 @@ def extract_features(encoder, dataloader, device):
     features = torch.cat(all_features, dim=0)
     labels = torch.cat(all_labels, dim=0)
 
-    # ========== DEBUG: Check feature statistics ==========
+    #  DEBUG: Check feature statistics 
     print(f"\n{'='*60}")
     print(f"DEBUG: Backbone Feature Statistics")
     print(f"{'='*60}")
@@ -287,31 +261,8 @@ def extract_features(encoder, dataloader, device):
 
 def train_projection_layer(projection, train_features, train_clip_matrix,
                            val_features, val_clip_matrix, args, device, use_wandb=True):
-    """
-    Train concept projection layer W_c using CLIP alignment.
 
-    Follows Label-Free CBM training procedure exactly:
-    - Check validation every 50 iterations
-    - Save best weights when validation improves
-    - Stop when validation loss starts increasing
-    - Restore best weights at end
-
-    Args:
-        projection: ConceptProjection module
-        train_features: [N_train, feat_dim] training encoder features
-        train_clip_matrix: [N_train, K] training CLIP activation matrix P
-        val_features: [N_val, feat_dim] validation encoder features
-        val_clip_matrix: [N_val, K] validation CLIP activation matrix P
-        args: Training arguments
-        device: torch device
-        use_wandb: Whether to log metrics to wandb
-
-    Returns:
-        projection: Trained projection layer (with best weights restored)
-        train_losses: List of training losses
-    """
-
-    # ========== DEBUG: Check training inputs ==========
+    #  DEBUG: Check training inputs 
     print(f"\n{'='*60}")
     print(f"DEBUG: Training Input Statistics")
     print(f"{'='*60}")
@@ -327,7 +278,7 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
     print(f"{'='*60}\n")
 
     print(f"\n{'='*60}")
-    print(f"Training concept projection layer (Label-Free CBM style)...")
+    print(f"Training concept projection layer ...")
     print(f"{'='*60}\n")
 
     projection.to(device)
@@ -336,7 +287,7 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
     val_features = val_features.to(device)
     val_clip_matrix = val_clip_matrix.to(device)
 
-    # Optimizer (same as Label-Free CBM)
+    # Optimizer
     optimizer = torch.optim.Adam(projection.parameters(), lr=args.learning_rate)
 
     # Training loop with patience-based early stopping
@@ -358,15 +309,15 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
     print(f"Validation check: every 50 iterations\n")
 
     for iteration in range(args.n_iters):
-        # Sample random batch (same as Label-Free CBM)
+        # Sample random batch
         batch = torch.LongTensor(random.sample(indices, k=proj_batch_size))
         batch_features = train_features[batch]
         batch_clip = train_clip_matrix[batch]
 
-        # Forward pass - NO normalization (matching Label-Free CBM)
+        # Forward pass
         outs = projection(batch_features)
 
-        # ========== DEBUG: Every 100 iterations ==========
+        #  DEBUG: Every 100 iterations 
         if iteration % 100 == 0:
             print(f"\n--- DEBUG Iteration {iteration} ---")
             print(f"Projection output - Mean: {outs.mean().item():.4f}, Std: {outs.std().item():.4f}")
@@ -435,10 +386,10 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
                     print(f"✓ No improvement for {args.patience} consecutive validation checks")
                     break
 
-    # Restore best weights (critical)
+    # Restore best weights
     projection.projection.weight.data = best_weights
-    print(f"\n✓ Restored best weights from step {best_step}")
-    print(f"✓ Best validation similarity: {-best_val_loss.item():.4f}")
+    print(f"Restored best weights from step {best_step}")
+    print(f"Best validation similarity: {-best_val_loss.item():.4f}")
 
     # Log final training summary to wandb
     if use_wandb:
@@ -578,7 +529,6 @@ def save_checkpoint(projection, concepts, good_concepts, similarities, save_path
         'feature_dim': projection.projection.in_features,
         'all_concepts': concepts,  # Keep for reference
         'all_similarities': similarities,
-        # NEW: Add normalization parameters (Label-Free CBM style)
         'proj_mean': filtered_mean,
         'proj_std': filtered_std,
     }
@@ -614,7 +564,7 @@ def main(args):
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    # ========== Initialize Wandb ==========
+    #  Initialize Wandb 
     run_name = "-".join(["concept-layer", args.arch, args.dataset, args.comment])
 
     if args.offline:
@@ -637,18 +587,18 @@ def main(args):
     print(f"Wandb run: {run_name}")
     print(f"{'='*60}\n")
     
-    # ========== 1. Load Concepts ==========
+    # Load Concepts 
     concepts = load_concepts(args.concept_set)
     
-    # ========== 2. Load UNO Pretrained Encoder ==========
-    encoder, feat_dim = load_uno_encoder(
+    # Load Pretrained Encoder 
+    encoder, feat_dim = load_encoder(
         args.pretrained_encoder,
         args.arch,
         low_res='CIFAR' in args.dataset
     )
     encoder = encoder.to(device)
     
-    # ========== 3. Load CLIP Model ==========
+    # Load CLIP Model 
     print(f"\n{'='*60}")
     print(f"Loading CLIP model: {args.clip_name}")
     print(f"{'='*60}\n")
@@ -658,7 +608,7 @@ def main(args):
     
     print(f"✓ CLIP model loaded\n")
     
-    # ========== 4. Prepare Data ==========
+    # Prepare Data 
     print(f"\n{'='*60}")
     print(f"Preparing data...")
     print(f"{'='*60}\n")
@@ -673,20 +623,10 @@ def main(args):
     print(f"✓ Data loaded")
     print(f"✓ Total samples: {len(train_loader.dataset)}\n")
     
-    # ========== 5. Extract Features ==========
-    # backbone_features, labels = extract_features(encoder, train_loader, device)
-    
-    # ========== 6. Compute CLIP Embeddings ==========
-    # clip_image_features, clip_text_features, clip_matrix = compute_clip_features(
-    #     clip_model, train_loader, concepts, device, dataset_name=args.dataset
-    # )
-
-    #Fixed step 5 and 6
     backbone_features, labels, clip_image_features, clip_text_features, clip_matrix = extract_all_features(
     encoder, clip_model, train_loader, concepts, device, dataset_name=args.dataset)
 
-    # ========== 7. Create Train/Val Split (80/20) ==========
-    # Following Label-Free CBM: use separate validation set for early stopping
+    #  Create Train/Val Split (80/20) 
     print(f"\n{'='*60}")
     print(f"Creating train/val split (80/20)...")
     print(f"{'='*60}\n")
@@ -707,17 +647,16 @@ def main(args):
     print(f"✓ Training samples: {len(train_features)}")
     print(f"✓ Validation samples: {len(val_features)}\n")
 
-    # ========== 8. Initialize Projection Layer ==========
+    # Initialize Projection Layer 
     projection = ConceptProjection(feat_dim, len(concepts))
 
-    # ========== 9. Train Projection Layer ==========
-    # Following Label-Free CBM training procedure exactly
+    # Train Projection Layer 
     projection, train_losses = train_projection_layer(
         projection, train_features, train_clip_matrix,
         val_features, val_clip_matrix, args, device
     )
 
-    # ========== 10. Compute Normalization Parameters (Label-Free CBM style) ==========
+    # Compute Normalization Parameters 
     print(f"\n{'='*60}")
     print(f"Computing normalization parameters...")
     print(f"{'='*60}\n")
@@ -737,13 +676,13 @@ def main(args):
     print(f"  - Mean range: [{proj_mean.min():.4f}, {proj_mean.max():.4f}]")
     print(f"  - Std range: [{proj_std.min():.4f}, {proj_std.max():.4f}]")
 
-    # ========== 11. Filter Concepts ==========
-    # Use full dataset for filtering (not just training split)
+    # Filter Concepts 
+    # Use full dataset for filtering
     good_concepts, similarities = filter_concepts(
         projection, backbone_features, clip_matrix, concepts, args.clip_cutoff, device
     )
 
-    # ========== 12. Save Checkpoint ==========
+    # Save Checkpoint 
     save_path = os.path.join(
         args.checkpoint_dir,
         f"concept_layer-{args.arch}-{args.dataset}-{args.comment}.pth"
@@ -752,7 +691,7 @@ def main(args):
                     proj_mean=proj_mean.cpu(), proj_std=proj_std.cpu())
     
     print(f"\n{'='*60}")
-    print(f"✅ Concept layer training complete!")
+    print(f"Concept layer training complete!")
     print(f"{'='*60}\n")
     print(f"Summary:")
     print(f"  - Input concepts: {len(concepts)}")
@@ -763,7 +702,7 @@ def main(args):
     print(f"  - Checkpoint: {save_path}")
     print(f"\n{'='*60}\n")
 
-    # ========== Log Final Summary to Wandb ==========
+    #  Log Final Summary to Wandb 
     # Compute similarity statistics
     sim_tensor = torch.tensor(similarities)
     wandb.log({
@@ -789,7 +728,7 @@ if __name__ == "__main__":
     
     # Paths
     parser.add_argument("--pretrained_encoder", type=str, required=True,
-                        help="Path to UNO pretrained encoder checkpoint")
+                        help="Path to pretrained encoder checkpoint")
     parser.add_argument("--concept_set", type=str, required=True,
                         help="Path to filtered concepts .txt file")
     parser.add_argument("--data_dir", default="datasets", type=str,
@@ -843,9 +782,9 @@ if __name__ == "__main__":
     parser.add_argument("--seed", default=42, type=int,
                         help="Random seed")
 
-    # Wandb logging (matching Stage 1 and Stage 3)
+    # Wandb logging
     parser.add_argument("--log_dir", default="logs", type=str, help="log directory")
-    parser.add_argument("--project", default="UNO", type=str, help="wandb project")
+    parser.add_argument("--project", default="CB-NCD", type=str, help="wandb project")
     parser.add_argument("--entity", default="ifrat-mitul-university-of-south-dakota", type=str, help="wandb entity")
     parser.add_argument("--offline", default=False, action="store_true", help="disable wandb")
 

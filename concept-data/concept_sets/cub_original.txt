@@ -1,0 +1,312 @@
+iridescent leg color
+brown wing color
+yellow forehead color
+orange wing color
+buff crown color
+yellow bill color
+white throat color
+brown primary color
+white belly color
+green leg color
+red upperparts color
+rufous belly color
+purple leg color
+yellow belly color
+buff throat color
+olive nape color
+solid tail pattern
+green belly color
+white primary color
+solid back pattern
+dagger bill shape
+hummingbird like shape
+brown under tail color
+black bill color
+buff upperparts color
+brown crown color
+red crown color
+striped back pattern
+brown breast color
+orange bill color
+grey leg color
+spatulate bill shape
+blue primary color
+multi colored belly pattern
+white leg color
+purple bill color
+orange crown color
+iridescent nape color
+pink underparts color
+red throat color
+blue belly color
+iridescent wing color
+sandpiper like shape
+iridescent breast color
+iridescent bill color
+orange upperparts color
+blue breast color
+striped head pattern
+olive belly color
+very small size
+iridescent throat color
+brown back color
+purple under tail color
+very large size
+all purpose bill shape
+capped head pattern
+small size
+red bill color
+green bill color
+olive underparts color
+olive bill color
+olive upper tail color
+iridescent upperparts color
+grey belly color
+brown forehead color
+spotted breast pattern
+blue throat color
+blue nape color
+blue upperparts color
+blue bill color
+buff back color
+eyering head pattern
+spotted wing pattern
+rounded tail tail shape
+forked tail tail shape
+orange under tail color
+orange breast color
+grey forehead color
+swallow like shape
+olive leg color
+yellow upperparts color
+olive back color
+orange upper tail color
+purple underparts color
+grey eye color
+yellow under tail color
+green breast color
+cone bill shape
+black belly color
+blue wing color
+gull like shape
+eyebrow head pattern
+white eye color
+spotted tail pattern
+purple throat color
+solid belly pattern
+buff forehead color
+spotted back pattern
+large size
+orange eye color
+olive upperparts color
+yellow crown color
+multi colored wing pattern
+green back color
+grey nape color
+buff leg color
+long legged like shape
+yellow upper tail color
+pink primary color
+red eye color
+white upper tail color
+brown upperparts color
+pink upper tail color
+purple primary color
+crested head pattern
+tree clinging like shape
+shorter than head bill length
+orange belly color
+pointed tail tail shape
+olive forehead color
+multi colored tail pattern
+pink upperparts color
+black throat color
+white back color
+brown throat color
+iridescent back color
+grey upper tail color
+iridescent forehead color
+green upperparts color
+green wing color
+rufous throat color
+white wing color
+black wing color
+upright perching water like shape
+medium size
+purple back color
+squared tail tail shape
+yellow nape color
+pink forehead color
+hooked seabird bill shape
+solid wing pattern
+purple upper tail color
+rufous forehead color
+iridescent under tail color
+rufous eye color
+upland ground like shape
+malar head pattern
+red under tail color
+black underparts color
+striped belly pattern
+fan shaped tail tail shape
+purple upperparts color
+pink throat color
+yellow underparts color
+green throat color
+green primary color
+curved bill shape
+yellow primary color
+black under tail color
+rufous crown color
+notched tail tail shape
+buff under tail color
+green upper tail color
+rufous primary color
+red nape color
+grey upperparts color
+hooked bill shape
+olive eye color
+yellow back color
+pink leg color
+iridescent crown color
+duck like shape
+hawk like shape
+brown leg color
+rounded wings wing shape
+blue forehead color
+purple breast color
+striped tail pattern
+black primary color
+green forehead color
+blue underparts color
+rufous upperparts color
+striped wing pattern
+buff primary color
+yellow throat color
+orange throat color
+iridescent belly color
+owl like shape
+red upper tail color
+white bill color
+orange nape color
+rufous breast color
+about the same as head bill length
+pink nape color
+purple belly color
+purple eye color
+pink eye color
+green nape color
+yellow leg color
+blue leg color
+pink back color
+white upperparts color
+white breast color
+white forehead color
+buff bill color
+olive throat color
+blue under tail color
+buff belly color
+chicken like marsh shape
+black leg color
+black eye color
+solid breast pattern
+olive crown color
+spotted belly pattern
+eyeline head pattern
+brown upper tail color
+pink belly color
+specialized bill shape
+red belly color
+blue back color
+grey wing color
+brown belly color
+buff nape color
+tapered wings wing shape
+rufous upper tail color
+green under tail color
+striped breast pattern
+olive primary color
+orange leg color
+black forehead color
+black back color
+masked head pattern
+red breast color
+iridescent primary color
+rufous back color
+rufous nape color
+brown eye color
+rufous underparts color
+grey primary color
+purple forehead color
+pink wing color
+red forehead color
+grey bill color
+multi colored back pattern
+white under tail color
+orange back color
+rufous under tail color
+buff underparts color
+black upper tail color
+spotted head pattern
+iridescent underparts color
+buff upper tail color
+pointed wings wing shape
+orange forehead color
+red primary color
+rufous bill color
+red leg color
+white underparts color
+purple crown color
+rufous leg color
+buff eye color
+black breast color
+buff wing color
+black upperparts color
+unique pattern head pattern
+purple nape color
+longer than head bill length
+brown underparts color
+black nape color
+grey back color
+perching like shape
+red wing color
+blue eye color
+pink under tail color
+brown nape color
+orange underparts color
+white nape color
+grey crown color
+white crown color
+grey under tail color
+grey breast color
+blue upper tail color
+blue crown color
+olive under tail color
+green crown color
+iridescent upper tail color
+needle bill shape
+green eye color
+pigeon like shape
+olive breast color
+broad wings wing shape
+black crown color
+plain head pattern
+pink bill color
+rufous wing color
+orange primary color
+buff breast color
+yellow breast color
+green underparts color
+yellow wing color
+olive wing color
+long wings wing shape
+pink crown color
+grey underparts color
+brown bill color
+red underparts color
+red back color
+pink breast color
+grey throat color
+yellow eye color
+purple wing color
+multi colored breast pattern

@@ -1,11 +1,3 @@
-"""
-Script to create combined CUB concept set from:
-1. CUB-200-2011 original 312 attributes (expert-annotated)
-2. Label-Free CBM generated concepts (cub_filtered.txt)
-
-The combined concept set provides richer semantic coverage for CB-NCD.
-"""
-
 import os
 import random
 import re
@@ -76,7 +68,7 @@ def load_cub_original_attributes(attributes_file):
 
 
 def load_label_free_concepts(concepts_file):
-    """Load Label-Free CBM generated concepts."""
+    """Load concepts."""
     concepts = []
 
     with open(concepts_file, 'r') as f:
@@ -85,14 +77,13 @@ def load_label_free_concepts(concepts_file):
             if line:
                 concepts.append(line)
 
-    print(f"Loaded {len(concepts)} concepts from Label-Free CBM")
+    print(f"Loaded {len(concepts)} concepts")
     return concepts
 
 
 def filter_non_bird_concepts(concepts):
     """
     Filter out concepts that are clearly not related to birds.
-    Some Label-Free CBM concepts may be noise.
     """
     non_bird_keywords = [
         'keyboard', 'trackpad', 'mouse', 'mohs hardness', 'crystalline',
@@ -187,13 +178,13 @@ def main():
     all_concepts.extend(cub_concepts)
     print()
 
-    # 2. Load Label-Free CBM concepts
-    # print("Loading Label-Free CBM concepts...")
+    # 2. Load generated concepts. uncomment this to combine both sources
+    # print("Loading generated concepts...")
     # if label_free_concepts_file.exists():
-    #     lf_concepts = load_label_free_concepts(label_free_concepts_file)
+    #     lf_concepts = load_label_free_concepts
     #     all_concepts.extend(lf_concepts)
     # else:
-    #     print(f"Warning: Label-Free concepts file not found at {label_free_concepts_file}")
+    #     print(f"Warning: GPT generated concepts file not found")
     # print()
 
     # 2. Filter non-bird concepts

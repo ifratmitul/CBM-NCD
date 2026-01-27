@@ -243,7 +243,7 @@ spec:
             fi
 
             # ============================================================
-            # STAGE 4: TRAIN SPARSE PROBE (for Label-Free CBM style visualization)
+            # STAGE 4: TRAIN SPARSE PROBE
             # ============================================================
 
             SPARSE_PROBE_CHECKPOINT="checkpoints/sparse_probe-${ARCH}-${DATASET}-lam0.001.pth"

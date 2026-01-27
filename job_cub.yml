@@ -133,7 +133,7 @@ spec:
             # Using CUB's expert-annotated 312 attribute concepts
             # ============================================================
 
-            CONCEPT_SET="concept-data/concept_sets/cub_filtered.txt"
+            CONCEPT_SET="concept-data/concept_sets/cub_original.txt"
             CONCEPT_CHECKPOINT="checkpoints/concept_layer-${ARCH}-${DATASET}-${COMMENT}.pth"
 
             if [ ! -f "$CONCEPT_CHECKPOINT" ]; then
@@ -320,11 +320,11 @@ spec:
           requests:
             memory: "32Gi"
             cpu: "4"
-            nvidia.com/a100-sxm4: 1
+            nvidia.com/a100: 1
           limits:
             memory: "64Gi"
             cpu: "6"
-            nvidia.com/a100-sxm4: 1
+            nvidia.com/a100: 1
         env:
         - name: WANDB_API_KEY
           value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"

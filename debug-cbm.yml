@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: cb-ncd-debug
-  namespace: longweiwangusd
+  namespace: your-namespace
 spec:
   containers:
   - name: jupyter-container

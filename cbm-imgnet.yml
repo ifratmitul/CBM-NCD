@@ -2,7 +2,7 @@ apiVersion: v1
 kind: Pod
 metadata:
   name: cb-imgnet-debug
-  namespace: longweiwangusd
+  namespace: your-namespace
 spec:
   containers:
   - name: jupyter-container

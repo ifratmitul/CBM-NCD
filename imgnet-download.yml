@@ -2,7 +2,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: data-download
-  namespace: longweiwangusd
+  namespace: your-namespace
 spec:
   template:
     spec:

@@ -2,7 +2,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: cb-ncd-cifar100
-  namespace: longweiwangusd
+  namespace: your-namespace
 spec:
   template:
     spec:
@@ -112,7 +112,7 @@ spec:
                     --checkpoint_dir checkpoints \
                     --log_dir logs \
                     --project CB-NCD \
-                    --entity ifrat-ikhtear-university-of-south-dakota \
+                    --entity wandb-username \
                     --download
 
                 echo ""
@@ -164,7 +164,7 @@ spec:
                     --num_workers 8 \
                     --log_dir logs \
                     --project CB-NCD \
-                    --entity ifrat-ikhtear-university-of-south-dakota
+                    --entity wandb-username
 
                 echo ""
                 echo "Concept layer training completed!"
@@ -234,7 +234,7 @@ spec:
                     --data_dir datasets \
                     --log_dir logs \
                     --project CB-NCD \
-                    --entity ifrat-ikhtear-university-of-south-dakota \
+                    --entity wandb-username \
                     --num_workers 10
 
                 echo ""
@@ -261,7 +261,7 @@ spec:
                         echo "Syncing: $run_dir"
                         wandb sync "$run_dir" \
                             --project CB-NCD \
-                            --entity ifrat-ikhtear-university-of-south-dakota || \
+                            --entity wandb-username || \
                             echo "Warning: Failed to sync $run_dir"
                     fi
                 done
@@ -290,7 +290,7 @@ spec:
             echo "Outputs:"
             echo "  - Checkpoints: /data/CB-NCD/checkpoints/"
             echo "  - Logs: /data/CB-NCD/logs/"
-            echo "  - Wandb Project: https://wandb.ai/ifrat-ikhtear-university-of-south-dakota/CB-NCD"
+            echo "  - Wandb Project: https://wandb.ai/wandb-username/CB-NCD"
             echo ""
 
             # List generated files
@@ -302,7 +302,7 @@ spec:
 
             echo "=========================================="
             echo "View detailed results at:"
-            echo "https://wandb.ai/ifrat-ikhtear-university-of-south-dakota/CB-NCD"
+            echo "https://wandb.ai/wandb-username/CB-NCD"
             echo "=========================================="
             echo ""
             echo "Job finished!"
@@ -323,7 +323,7 @@ spec:
             nvidia.com/rtxa6000: 1
         env:
         - name: WANDB_API_KEY
-          value: "e4fd4574750e8643d302b6ad2129f6b89790fa87"
+          value: "put-your-api-key-here"
       volumes:
       - name: data-storage
         persistentVolumeClaim:

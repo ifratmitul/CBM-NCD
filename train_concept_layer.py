@@ -759,8 +759,6 @@ if __name__ == "__main__":
                         help="Early stopping patience (number of validation checks without improvement)")
     parser.add_argument("--print_freq", default=100, type=int,
                         help="Print frequency")
-    
-    # Dataset splits
     parser.add_argument("--num_labeled_classes", default=80, type=int,
                         help="Number of labeled classes")
     parser.add_argument("--num_unlabeled_classes", default=20, type=int,
@@ -775,8 +773,7 @@ if __name__ == "__main__":
                         help="Number of large crops (not used for concept training)")
     parser.add_argument("--num_small_crops", default=2, type=int,
                         help="Number of small crops (not used for concept training)")
-
-    # Misc
+    
     parser.add_argument("--comment", default=datetime.now().strftime("%b%d_%H-%M-%S"),
                         type=str, help="Comment for checkpoint naming")
     parser.add_argument("--seed", default=42, type=int,
@@ -785,7 +782,7 @@ if __name__ == "__main__":
     # Wandb logging
     parser.add_argument("--log_dir", default="logs", type=str, help="log directory")
     parser.add_argument("--project", default="CB-NCD", type=str, help="wandb project")
-    parser.add_argument("--entity", default="ifrat-mitul-university-of-south-dakota", type=str, help="wandb entity")
+    parser.add_argument("--entity", default="wandb-user-name", type=str, help="wandb entity")
     parser.add_argument("--offline", default=False, action="store_true", help="disable wandb")
 
     args = parser.parse_args()

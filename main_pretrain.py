@@ -33,7 +33,7 @@ parser.add_argument("--warmup_epochs", default=10, type=int, help="warmup epochs
 parser.add_argument("--temperature", default=0.1, type=float, help="softmax temperature")
 parser.add_argument("--comment", default=datetime.now().strftime("%b%d_%H-%M-%S"), type=str)
 parser.add_argument("--project", default="CB-NCD", type=str, help="wandb project")
-parser.add_argument("--entity", default="ifrat-mitul-university-of-south-dakota", type=str, help="wandb entity")
+parser.add_argument("--entity", default="wan-db-username", type=str, help="wandb entity")
 parser.add_argument("--offline", default=False, action="store_true", help="disable wandb")
 parser.add_argument("--num_labeled_classes", default=80, type=int, help="number of labeled classes")
 parser.add_argument("--num_unlabeled_classes", default=20, type=int, help="number of unlab classes")

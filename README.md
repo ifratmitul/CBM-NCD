@@ -79,7 +79,7 @@ xNCD follows a three-stage training pipeline. For complete configurations includ
 - CIFAR-10: `job.yml`
 - CIFAR-100: `job_cifar100.yml`
 - CUB-200: `job_cub.yml`
-- Imagenet: 'job_imagenet.yml
+- Imagenet: `job_imagenet.yml`
 
 **Runing the .yml file will run the full pipleline for its respctive dataset. Adjust the path and hyperparameters as per your configuration**
 
@@ -101,7 +101,6 @@ Metrics are logged to Weights & Biases:
 - `unlab/test/nmi/best` - Best head NMI
 - `unlab/test/ari/best` - Best head ARI
 
----
 
 ## Visualization
 
@@ -111,7 +110,6 @@ After training, use the provided Jupyter notebooks for visualization:
 - `cub_ncd_visualization.ipynb` - CUB-200 fine-grained concept visualization
 
 
----
 
 ## Running on Kubernetes
 
@@ -126,6 +124,9 @@ kubectl apply -f job_cifar100.yml
 
 # Submit CUB-200 job
 kubectl apply -f job_cub.yml
+
+# Submit Imagenet job
+kubectl apply -f job_imagenet.yml
 
 # Check job status
 kubectl get jobs -n your-namespace

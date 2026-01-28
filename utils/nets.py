@@ -140,14 +140,7 @@ class MultiHeadResNet(nn.Module):
 
     @torch.no_grad()
     def _reinit_all_layers(self):
-        # for m in self.modules():
-        #     if isinstance(m, nn.Conv2d):
-        #         nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-        #     elif isinstance(m, (nn.BatchNorm2d, nn.GroupNorm)):
-        #         nn.init.constant_(m.weight, 1)
-        #         nn.init.constant_(m.bias, 0)
-        # Only reinitialize conv1 since we modified its kernel size (7x7 → 3x3)
-        # Keep all other ImageNet pretrained weights for semantic features
+
         nn.init.kaiming_normal_(self.encoder.conv1.weight, mode="fan_out", nonlinearity="relu")
 
     @torch.no_grad()
@@ -168,7 +161,7 @@ class MultiHeadResNet(nn.Module):
             # Use features directly (Stage 1 pretraining)
             head_input = feats
 
-        # Normalize before classification heads (standard practice)
+        # Normalize before classification heads
         out = {"logits_lab": self.head_lab(F.normalize(head_input))}
         
         if hasattr(self, "head_unlab"):

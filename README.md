@@ -138,6 +138,7 @@ kubectl logs job/cb-ncd-cifar100 -n your-namespace
   <img src="output/cluster_N2_profile_balanced.png" width="49%"/>
   <img src="output/cluster_N4_profile_balanced.png" width="49%"/>
 </p>
+
 -- 
 ## Instance-Level Explanations
 

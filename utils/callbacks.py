@@ -50,7 +50,6 @@ class DiscoverCheckpointCallback(Callback):
         """Save the discovery model checkpoint."""
         os.makedirs(self.checkpoint_dir, exist_ok=True)
 
-        # Determine mode (CB-NCD or NCD)
         mode = "CB-NCD" if pl_module.use_concepts else "NCD"
 
         checkpoint_filename = (
@@ -77,7 +76,6 @@ class DiscoverCheckpointCallback(Callback):
             'use_concepts': pl_module.use_concepts,
         }
 
-        # Add concept info if using CB-NCD
         if pl_module.use_concepts:
             checkpoint['num_concepts'] = pl_module.num_concepts
             checkpoint['concepts'] = pl_module.concepts

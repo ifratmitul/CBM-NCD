@@ -611,7 +611,6 @@ class Discoverer(pl.LightningModule):
             'arch': self.hparams.arch,
             'concept_lr': self.hparams.concept_lr,
             'base_lr': self.hparams.base_lr,
-            # Note that this is fine-tuned or not
             'is_finetuned': True        
             }
 
@@ -633,11 +632,11 @@ class Discoverer(pl.LightningModule):
         results = [m.compute() for m in self.metrics]
         results_inc = [m.compute() for m in self.metrics_inc]
 
-        # ========== DEBUG: Cluster-Concept Association Analysis ==========
+        # DEBUG: Cluster-Concept Association Analysis 
         if self.use_concepts and self.current_epoch % 20 == 0:
             self._analyze_cluster_concepts()
 
-        # ========== Save fine-tuned concept layer at the end of training ==========
+        # Save fine-tuned concept layer at the end of training 
         # Only save at the final epoch (max_epochs - 1)
         if self.use_concepts and self.current_epoch == self.hparams.max_epochs - 1:
             self.save_finetuned_concept_layer(suffix="final")
@@ -666,7 +665,6 @@ class Discoverer(pl.LightningModule):
 def main(args):
     dm = get_datamodule(args, "discover")
 
-    # Add "CB-NCD" to run name if using concepts
     mode = "CB-NCD" if args.concept_checkpoint else "NCD"
     run_name = "-".join([mode, "discover", args.arch, args.dataset, args.comment])
     

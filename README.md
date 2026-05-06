@@ -1,7 +1,10 @@
 # Explainable Novel Category Discovery in Semantic Concept Space
 
 ## Abstract
-Novel category discovery requires learning decision rules that induce meaningful partitions over unlabeled data while transferring information from labeled classes. Existing approaches rely on highly expressive latent feature spaces, allowing many admissible partitions that separate data without semantic structure. We propose an interpretable framework for novel category discovery that performs representation learning and category discovery directly in a structured semantic concept space. The model learns concept detectors whose activations define an explicit intermediate representation shared by labeled and unlabeled samples. Concept supervision is obtained without manual annotation via alignment with vision–language similarity priors from pretrained multimodal models. We formulate discovery as a unified learning objective over concept representations and provide a theoretical analysis showing that concept bottlenecks impose a strict restriction on the hypothesis space of novel category discovery models. This restriction eliminates a large class of semantically entangled classifiers and constrains the set of induced partitions to those expressible through interpretable concept coordinates. Empirical results on standard benchmarks demonstrate that this hypothesis space restriction preserves competitive discovery performance while yielding intrinsically interpretable novel categories.
+Novel category discovery aims to identify unseen classes from unlabeled data by transferring knowledge from labeled categories, but most existing methods perform discovery in opaque latent feature spaces. As a result, they may separate novel categories accurately while providing little insight into what semantic evidence defines each discovered group. 
+We propose xNCD, an explainable novel category discovery framework that performs both representation-based discovery and pseudo-label assignment directly in a structured semantic concept space. Instead of clustering arbitrary deep features, xNCD learns a label-free concept representation by aligning visual features with vision-language similarity priors from pretrained multimodal models, and then applies a unified labeled-and-unlabeled self-labeling objective over concept-space logits. This design makes each discovered category explainable by construction through stable concept signatures and instance-level concept evidence. 
+Theoretically, we show that routing discovery through a semantic concept bottleneck induces a strict restriction of the feature-space hypothesis class, excluding a large family of unconstrained decision rules and biasing induced partitions toward semantically interpretable concept coordinates. 
+Experiments on CIFAR-10, CIFAR-100, and CUB-200 demonstrate that xNCD preserves strong discovery performance while providing intrinsic explanations. Under task-agnostic evaluation, xNCD achieves 92.63% overall accuracy on CIFAR-10, close to UNO’s 93.4%, and improves CIFAR-100 overall accuracy from 73.2% to 76.45%, while being the only compared method that provides human-readable cluster- and instance-level explanations. 
 
 ---
 
@@ -32,9 +35,9 @@ Novel category discovery requires learning decision rules that induce meaningful
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-repo/repo.git
-cd /path-to-project-directory
-
+# Code is provided as anonymous supplemental material.
+# Extract the submitted zip file and navigate to the directory:
+cd `name_of_folder/`
 # Run the environment setup script
 bash env-setup.sh
 
@@ -46,19 +49,21 @@ conda activate CB-NCD
 
 Our code supports the following datasets:
 
-| Dataset | Total Classes | Labeled | Unlabeled | Architecture | Image Size |
-|---------|---------------|---------|-----------|--------------|------------|
-| CIFAR-10 | 10 | 5 | 5 | ResNet-18 | 32x32 |
-| CIFAR-100 | 100 | 80 | 20 | ResNet-18 | 32x32 |
-| ImageNet | 912 | 882 | 30 | ResNet-18 | 224x224 |
-| CUB-200-2011 | 200 | 170 | 30 | ResNet-50 | 224x224 |
+| Dataset | Total Classes | Labeled | Unlabeled | Architecture |
+|---------|---------------|---------|-----------|--------------|
+| CIFAR-10 | 10 | 5 | 5 | ResNet-18 |
+| CIFAR-100 | 100 | 80 | 20 | ResNet-18 |
+| ImageNet | 912 | 882 | 30 | ResNet-18 | 
+| CUB-200-2011 | 200 | 170 | 30 | ResNet-50 |
 
+
+**Note on ImageNet:** ImageNet experiments are currently running at the time of submission. Results will be included in the camera-ready version if the paper is accepted. The full training pipeline and configuration file (`job_imagenet.yml`) are provided for reproducibility.
 
 ### Dataset Preparation
 
 **CIFAR-10/100**: Downloaded automatically with `--download` flag.
 
-**Imagenet**: Needs to download Imagenet1k
+**Imagenet**: Needs to download `Imagenet1k`
 
 **CUB-200-2011**:
 ```bash
@@ -85,7 +90,7 @@ xNCD follows a three-stage training pipeline. For complete configurations includ
 
 ## Evaluation Metrics
 
-CB-NCD reports the following metrics:
+xNCD reports the following metrics:
 
 | Metric | Description | Computed On |
 |--------|-------------|-------------|
@@ -106,7 +111,7 @@ Metrics are logged to Weights & Biases:
 
 After training, use the provided Jupyter notebooks for visualization:
 
-- `cifar100_ncd_visualization.ipynb` - CIFAR-100 cluster and concept analysis
+- `cifar10/cifar100_ncd_visualization.ipynb` - CIFAR-10/100 cluster and concept analysis
 - `cub_ncd_visualization.ipynb` - CUB-200 fine-grained concept visualization
 
 

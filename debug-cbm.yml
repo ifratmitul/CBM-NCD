@@ -25,7 +25,7 @@ spec:
   volumes:
   - name: data-storage
     persistentVolumeClaim:
-      claimName: vindr-cxr-pvc
+      claimName: imagenet-pvc
   - name: dshm
     emptyDir:
       medium: Memory

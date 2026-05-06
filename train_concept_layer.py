@@ -21,18 +21,30 @@ class ConceptProjection(nn.Module):
     """
     Learnable projection layer that maps encoder features to concept space.
     Trained to align with CLIP's understanding of concepts.
+
+    Dimensions (ResNet18/34 + CUB example):
+        - feature_dim (d_z): 512 (ResNet18/34) or 2048 (ResNet50)
+        - num_concepts (K): 312 (CUB attributes)
+        - W_c shape: [K, d_z] = [312, 512]
     """
     def __init__(self, feature_dim, num_concepts):
         super().__init__()
+        # W_c: [K, d_z] = [num_concepts, feature_dim]
+        # For CUB + ResNet18: [312, 512]
         self.projection = nn.Linear(feature_dim, num_concepts, bias=False)
-        
+
     def forward(self, features):
         """
+        Compute concept activations: ĉ = z @ W_cᵀ
+
         Args:
-            features: [batch_size, feature_dim] encoder outputs
+            features (z): [batch_size, d_z] encoder outputs
+                          e.g., [64, 512] for batch of 64 with ResNet18
         Returns:
-            concepts: [batch_size, num_concepts] concept activations
+            concepts (ĉ): [batch_size, K] concept activations
+                          e.g., [64, 312] for batch of 64 with 312 concepts
         """
+        # z @ W_cᵀ: [batch, d_z] @ [d_z, K] = [batch, K]
         return self.projection(features)
 
 
@@ -99,6 +111,19 @@ def load_encoder(checkpoint_path, arch, low_res):
 def extract_all_features(encoder, clip_model, dataloader, concepts, device, dataset_name="CIFAR10"):
     """
     Extract BOTH encoder and CLIP features in a SINGLE PASS to ensure alignment.
+
+    Dimensions (CUB + ResNet18 example, N=6000 images, K=312 concepts):
+        - encoder_features (z):     [N, d_z]    = [6000, 512]
+        - clip_image_features:      [N, 512]    = [6000, 512]  (CLIP embedding dim)
+        - text_features (E_T):      [K, 512]    = [312, 512]
+        - clip_matrix (P):          [N, K]      = [6000, 312]  (P = E_I @ E_Tᵀ)
+
+    Returns:
+        encoder_features: [N, d_z] - backbone features for training W_c
+        labels: [N] - ground truth labels
+        clip_image_features: [N, 512] - CLIP image embeddings
+        text_features: [K, 512] - CLIP text embeddings for concepts
+        clip_matrix: [N, K] - CLIP similarity matrix (supervision target)
     """
     from torchvision import transforms
     
@@ -123,12 +148,14 @@ def extract_all_features(encoder, clip_model, dataloader, concepts, device, data
         data_mean = torch.tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1).to(device)
         data_std = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1).to(device)
     
-    # 1. Compute text features
+    # 1. Compute text features E_T(c)
+    # text_tokens: [K, 77] - tokenized concept strings (77 is CLIP's max token length)
+    # text_features (E_T): [K, 512] - CLIP text embeddings for K concepts
     print("Computing text embeddings for concepts...")
-    text_tokens = clip.tokenize([f"{c}" for c in concepts]).to(device)
-    text_features = clip_model.encode_text(text_tokens)
-    text_features = F.normalize(text_features, dim=1).cpu().float()
-    print(f"Text features: {text_features.shape}\n")
+    text_tokens = clip.tokenize([f"{c}" for c in concepts]).to(device)  # [K, 77]
+    text_features = clip_model.encode_text(text_tokens)  # [K, 512]
+    text_features = F.normalize(text_features, dim=1).cpu().float()  # [K, 512] normalized
+    print(f"Text features E_T(c): {text_features.shape}\n")  # [312, 512] for CUB
     
     all_encoder_features = []
     all_clip_image_features = []
@@ -141,30 +168,39 @@ def extract_all_features(encoder, clip_model, dataloader, concepts, device, data
     for images, labels in tqdm(dataloader, desc="Extracting aligned features"):
         if isinstance(images, list):
             images = images[0]
-        images = images.to(device)
-        
-        # Encoder features
+        images = images.to(device)  # [batch, 3, H, W]
+
+        # Encoder features: z = E(x)
+        # enc_feats: [batch, d_z] e.g., [64, 512] for ResNet18
         enc_feats = encoder(images)
         all_encoder_features.append(enc_feats.cpu())
-        
-        # CLIP features (SAME images!)
-        images_clip = images * data_std + data_mean
+
+        # CLIP image features: E_I(x)
+        # Denormalize and resize for CLIP
+        images_clip = images * data_std + data_mean  # [batch, 3, H, W]
         images_clip = images_clip.clamp(0, 1)
-        images_clip = clip_resize(images_clip)
-        
-        clip_feats = clip_model.encode_image(images_clip)
-        clip_feats = F.normalize(clip_feats, dim=1)
+        images_clip = clip_resize(images_clip)  # [batch, 3, 224, 224]
+
+        # clip_feats: [batch, 512] - CLIP image embeddings
+        clip_feats = clip_model.encode_image(images_clip)  # [batch, 512]
+        clip_feats = F.normalize(clip_feats, dim=1)  # [batch, 512] normalized
         all_clip_image_features.append(clip_feats.cpu())
-        
-        all_labels.append(labels)
+
+        all_labels.append(labels)  # [batch]
     
-    # 3. Concatenate
+    # 3. Concatenate all batches
+    # encoder_features (z): [N, d_z] e.g., [6000, 512]
     encoder_features = torch.cat(all_encoder_features, dim=0)
+    # clip_image_features (E_I): [N, 512] e.g., [6000, 512]
     clip_image_features = torch.cat(all_clip_image_features, dim=0).float()
+    # labels: [N] e.g., [6000]
     labels = torch.cat(all_labels, dim=0)
-    
-    # Compute CLIP matrix P = E_I(x) @ E_T(c)^T
-    clip_matrix = clip_image_features @ text_features.T
+
+    # Compute CLIP similarity matrix P = E_I(x) @ E_T(c)ᵀ
+    # P[i, k] = similarity between image i and concept k
+    # [N, 512] @ [512, K] = [N, K]
+    # e.g., [6000, 512] @ [512, 312] = [6000, 312]
+    clip_matrix = clip_image_features @ text_features.T  # [N, K]
     
     # Debug stats
     print(f"\n{'='*60}")
@@ -261,6 +297,19 @@ def extract_features(encoder, dataloader, device):
 
 def train_projection_layer(projection, train_features, train_clip_matrix,
                            val_features, val_clip_matrix, args, device, use_wandb=True):
+    """
+    Train W_c to predict concept activations that match CLIP similarities.
+
+    Dimensions (CUB + ResNet18 example):
+        - train_features (z):      [N_train, d_z] = [~4800, 512]
+        - train_clip_matrix (P):   [N_train, K]   = [~4800, 312]
+        - val_features:            [N_val, d_z]   = [~1200, 512]
+        - val_clip_matrix:         [N_val, K]     = [~1200, 312]
+        - projection.weight (W_c): [K, d_z]       = [312, 512]
+
+    Training objective:
+        Minimize: -cos³(P, ĉ) where ĉ = z @ W_cᵀ
+    """
 
     #  DEBUG: Check training inputs 
     print(f"\n{'='*60}")
@@ -311,10 +360,13 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
     for iteration in range(args.n_iters):
         # Sample random batch
         batch = torch.LongTensor(random.sample(indices, k=proj_batch_size))
+        # batch_features (z): [batch_size, d_z] e.g., [256, 512]
         batch_features = train_features[batch]
+        # batch_clip (P): [batch_size, K] e.g., [256, 312] - CLIP target
         batch_clip = train_clip_matrix[batch]
 
-        # Forward pass
+        # Forward pass: ĉ = z @ W_cᵀ
+        # outs (ĉ): [batch_size, K] e.g., [256, 312] - predicted concept activations
         outs = projection(batch_features)
 
         #  DEBUG: Every 100 iterations 
@@ -329,8 +381,11 @@ def train_projection_layer(projection, train_features, train_clip_matrix,
             print(f"Output-Target correlation: {correlation.item():.4f}")
 
         # Compute cos_cubed similarity loss
+        # Loss = -cos³(P, ĉ) - maximize similarity between CLIP target and predictions
+        # batch_clip (P): [batch_size, K] - what CLIP thinks
+        # outs (ĉ): [batch_size, K] - what our model predicts
         loss = -cos_similarity_cubed_single(batch_clip, outs)
-        loss = loss.mean()
+        loss = loss.mean()  # scalar
 
         # Backward pass
         loss.backward()
@@ -495,13 +550,19 @@ def save_checkpoint(projection, concepts, good_concepts, similarities, save_path
     Save trained concept layer checkpoint.
 
     Args:
-        projection: Trained ConceptProjection
-        concepts: Full list of concepts
-        good_concepts: Indices of interpretable concepts
-        similarities: Similarity scores
+        projection: Trained ConceptProjection with W_c [K, d_z]
+        concepts: Full list of K concepts
+        good_concepts: Indices of K' interpretable concepts (K' ≤ K)
+        similarities: Similarity scores for each concept
         save_path: Path to save checkpoint
-        proj_mean: Mean of concept activations for normalization
-        proj_std: Std of concept activations for normalization
+        proj_mean: [K] Mean of concept activations for normalization
+        proj_std: [K] Std of concept activations for normalization
+
+    Saved checkpoint contains:
+        - W_c: [K', d_z] - filtered concept weights (only interpretable concepts)
+        - concepts: List of K' concept strings
+        - proj_mean: [K'] - filtered normalization mean
+        - proj_std: [K'] - filtered normalization std
     """
     print(f"\n{'='*60}")
     print(f"Saving checkpoint...")
